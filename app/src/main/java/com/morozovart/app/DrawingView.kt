@@ -15,282 +15,366 @@ enum class BrushStyle(val title: String) {
 }
 
 data class DrawingStrokeSnapshot(
-    val path: Path, val color: Int, val width: Float, val style: BrushStyle, val points: List<PointF>
+    val path: Path, val color: Int, val width: Float, val style: BrushStyle, val points: List<PointF>,
+    val stage: Int = -1, val step: Int = -1
 )
 
 class DrawingView(context: Context) : View(context) {
-    private data class Stroke(val path: Path, val color: Int, val width: Float, val style: BrushStyle, val points: List<PointF>)
 
-    private val strokes = mutableListOf<Stroke>()
-    private val currentStepAccumulatedPoints = mutableListOf<Pair<PointF, Float>>()
-    private var currentPath: Path? = null
-    private val currentPoints = mutableListOf<PointF>()
-    private var currentColor = 0xFF263238.toInt()
-    private var currentWidth = 5f
-    private var currentStyle = BrushStyle.LINER
-    private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
+    var brushWidth = 5f
+    var brushColor = 0xFF263238.toInt()
+    var brushStyle = BrushStyle.LINER
 
+    var onStepEvaluated: ((StrokeVerdict, Int) -> Unit)? = null
+    var onStepUndone: ((StrokeVerdict, Int) -> Unit)? = null
+    var onStrokesChanged: (() -> Unit)? = null
+
+    var practiceMode = PracticeMode.LESSONS
+        set(value) { if (field != value) { field = value; reloadTemplate() } }
+    var template = 0
+        set(value) { if (field != value) { field = value; reloadTemplate() } }
+    var guideStage = 0
+        set(value) { if (field != value) { field = value; reloadStep() } }
+    var activeStepIndexInStage = 0
+        set(value) { if (field != value) { field = value; reloadStep() } }
+    var showTemplate = true
+        set(value) { field = value; invalidate() }
+
+    private val strokes = mutableListOf<DrawingStrokeSnapshot>()
+    private val stepPoints = mutableListOf<Pair<PointF, Float>>()
     private val evaluator = StrokeProgressEvaluator()
+    private var allSteps: List<GuidedStep>? = null
 
-    private var scaleFactor = 1f
-    private var rotationDegrees = 0f
-    private var translateX = 0f
-    private var translateY = 0f
-    private var lastFocusX = 0f
-    private var lastFocusY = 0f
+    // Текущий штрих
+    private var path: Path? = null
+    private val points = mutableListOf<PointF>()
+    private var color = brushColor
+    private var strokeSize = brushWidth
+    private var style = brushStyle
+    private var pointerId = MotionEvent.INVALID_POINTER_ID
+
+    // Масштаб и поворот холста
+    private val viewport = Matrix()
+    private var lastX = 0f
+    private var lastY = 0f
     private var lastSpan = 0f
     private var lastAngle = 0f
 
-    var brushWidth: Float = 5f
-    var brushColor: Int = 0xFF263238.toInt()
-    var brushStyle: BrushStyle = BrushStyle.LINER
-
-    var onStepEvaluated: ((StrokeVerdict, Int) -> Unit)? = null
-
-    var practiceMode: PracticeMode = PracticeMode.LESSONS
-        set(value) {
-            if (field != value) {
-                field = value
-                currentStepAccumulatedPoints.clear()
-                invalidate()
-            }
-        }
-    var template: Int = 0
-        set(value) {
-            if (field != value) {
-                field = value
-                currentStepAccumulatedPoints.clear()
-                invalidate()
-            }
-        }
-    var guideStage: Int = 0
-        set(value) {
-            if (field != value) {
-                field = value
-                currentStepAccumulatedPoints.clear()
-                invalidate()
-            }
-        }
-    var activeStepIndexInStage: Int = 0
-        set(value) {
-            if (field != value) {
-                field = value
-                currentStepAccumulatedPoints.clear()
-                invalidate()
-            }
-        }
-    var showTemplate: Boolean = true
-        set(value) { field = value; invalidate() }
-
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
-    }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-
-    private val activeContourMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x42546E7A.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = 7.5f
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val dots = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val guideLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x66426B62
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val activeFillMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x1A546E7A.toInt()
-        style = Paint.Style.FILL
+    private val guideFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1A426B62 }
+
+    // ---------- Шаги урока ----------
+
+    private fun stageSteps(): List<GuidedStep> {
+        val steps = allSteps
+            ?: TemplateArtRenderer.buildPaths(practiceMode, template).steps.also { allSteps = it }
+        return steps.filter { it.stage == guideStage }
     }
 
-    fun exportStrokes(): List<DrawingStrokeSnapshot> {
-        val result = strokes.map { DrawingStrokeSnapshot(Path(it.path), it.color, it.width, it.style, it.points.toList()) }.toMutableList()
-        currentPath?.let { result.add(DrawingStrokeSnapshot(Path(it), currentColor, currentWidth, currentStyle, currentPoints.toList())) }
-        return result
+    private fun activeStep() = stageSteps().getOrNull(activeStepIndexInStage)
+
+    private fun reloadTemplate() {
+        allSteps = null
+        reloadStep()
     }
 
-    fun importStrokes(saved: List<DrawingStrokeSnapshot>) {
-        strokes.clear()
-        saved.forEach { strokes.add(Stroke(Path(it.path), it.color, it.width, it.style, it.points.toList())) }
-        currentPath = null; currentPoints.clear(); currentStepAccumulatedPoints.clear()
-        activePointerId = MotionEvent.INVALID_POINTER_ID; invalidate()
-    }
+    private fun radiusFor(step: GuidedStep, w: Float) =
+        if (step.isFillZone) max(20f, w * 1.45f) else max(18f, w * 1.35f)
 
-    fun undoLastStroke() {
-        if (strokes.isNotEmpty()) {
-            strokes.removeAt(strokes.lastIndex)
-            invalidate()
+    private fun reloadStep() {
+        stepPoints.clear()
+        activeStep()?.let { active ->
+            strokes.filter { it.stage == guideStage && it.step == activeStepIndexInStage }
+                .forEach { s -> s.points.forEach { stepPoints.add(it to radiusFor(active, s.width)) } }
         }
-    }
-
-    fun clearStrokes() {
-        strokes.clear(); currentPath = null; currentPoints.clear(); currentStepAccumulatedPoints.clear()
-        activePointerId = MotionEvent.INVALID_POINTER_ID; invalidate()
-    }
-
-    fun resetViewport() {
-        scaleFactor = 1f
-        rotationDegrees = 0f
-        translateX = 0f
-        translateY = 0f
         invalidate()
     }
 
-    private fun buildViewportMatrix(): Matrix {
-        val cx = width / 2f
-        val cy = height / 2f
-        return Matrix().apply {
-            postTranslate(-cx, -cy)
-            postScale(scaleFactor, scaleFactor)
-            postRotate(rotationDegrees)
-            postTranslate(cx + translateX, cy + translateY)
+    private fun evaluate(step: GuidedStep) = evaluator.evaluateStepAccumulated(
+        stepPoints, width, height, step, activeStepIndexInStage, stageSteps().size
+    )
+
+    /** Не меньше 60% точек штриха должны лежать рядом с выделенным участком. */
+    private fun isOnTarget(step: GuidedStep): Boolean {
+        if (points.isEmpty()) return false
+        val side = min(width, height) * 0.88f
+        if (side <= 0f) return false
+        val scale = side / 320f
+        val toTemplate = { p: PointF ->
+            PointF((p.x - (width - side) / 2f) / scale, (p.y - (height - side) / 2f) / scale)
         }
+        val tolerance = max(radiusFor(step, strokeSize) / scale, 14f)
+
+        val region = Region().apply { setPath(step.path, Region(0, 0, 320, 320)) }
+        val contour = mutableListOf<PointF>()
+        val measure = PathMeasure(step.path, false)
+        val pos = FloatArray(2)
+        do {
+            var d = 0f
+            while (d <= measure.length) {
+                if (measure.getPosTan(d, pos, null)) contour.add(PointF(pos[0], pos[1]))
+                d += 6f
+            }
+        } while (measure.nextContour())
+
+        val near = points.count { raw ->
+            val p = toTemplate(raw)
+            (step.isFillZone && region.contains(p.x.toInt(), p.y.toInt())) ||
+                contour.any { hypot(p.x - it.x, p.y - it.y) <= tolerance }
+        }
+        return near >= points.size * 0.6f
     }
 
-    private fun viewToCanvas(vx: Float, vy: Float): PointF {
-        val inv = Matrix()
-        buildViewportMatrix().invert(inv)
-        val pts = floatArrayOf(vx, vy)
-        inv.mapPoints(pts)
-        return PointF(pts[0], pts[1])
+    // ---------- Управление из интерфейса ----------
+
+    fun exportStrokes(): List<DrawingStrokeSnapshot> =
+        strokes.map { it.copy(path = Path(it.path), points = it.points.toList()) }
+
+    fun importStrokes(saved: List<DrawingStrokeSnapshot>) {
+        strokes.clear()
+        strokes.addAll(saved.map { it.copy(path = Path(it.path), points = it.points.toList()) })
+        cancelStroke()
+        reloadStep()
     }
+
+    fun undoLastStroke() {
+        val removed = strokes.removeLastOrNull2() ?: return
+        if (removed.stage == guideStage && removed.step >= 0) {
+            activeStepIndexInStage = removed.step
+            reloadStep()
+            activeStep()?.let { onStepUndone?.invoke(evaluate(it), removed.step) }
+        }
+        invalidate()
+        onStrokesChanged?.invoke()
+    }
+
+    // removeLast() из Java падает на Android ниже 15, поэтому своя функция
+    private fun <T> MutableList<T>.removeLastOrNull2(): T? =
+        if (isEmpty()) null else removeAt(lastIndex)
+
+    fun clearStrokes() {
+        strokes.clear()
+        stepPoints.clear()
+        cancelStroke()
+        invalidate()
+    }
+
+    fun resetViewport() {
+        viewport.reset()
+        invalidate()
+    }
+
+    // ---------- Отрисовка ----------
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawColor(Color.WHITE)
-        val viewportSave = canvas.save()
-        canvas.concat(buildViewportMatrix())
-
-        val side = min(width, height) * 0.88f
-        val offsetX = (width - side) / 2f
-        val offsetY = (height - side) / 2f
-        val scale = side / 320f
+        canvas.save()
+        canvas.concat(viewport)
 
         if (showTemplate) {
-            val save = canvas.save()
-            canvas.translate(offsetX, offsetY)
-            canvas.scale(scale, scale)
+            val side = min(width, height) * 0.88f
+            canvas.save()
+            canvas.translate((width - side) / 2f, (height - side) / 2f)
+            canvas.scale(side / 320f, side / 320f)
             TemplateArtRenderer.draw(canvas, practiceMode, template, guideStage)
-
-            val stageSteps = TemplateArtRenderer.buildPaths(practiceMode, template).steps.filter { it.stage == guideStage }
-            if (activeStepIndexInStage in stageSteps.indices) {
-                val activeStep = stageSteps[activeStepIndexInStage]
-                if (activeStep.isFillZone) {
-                    canvas.drawPath(activeStep.path, activeFillMaskPaint)
-                    canvas.drawPath(activeStep.path, activeContourMaskPaint)
-                } else {
-                    canvas.drawPath(activeStep.path, activeContourMaskPaint)
-                }
+            activeStep()?.let {
+                if (it.isFillZone) canvas.drawPath(it.path, guideFill)
+                canvas.drawPath(it.path, guideLine)
             }
-            canvas.restoreToCount(save)
+            canvas.restore()
         }
 
-        strokes.forEach { s -> drawStyledStroke(canvas, s.path, s.color, s.width, s.style, s.points) }
-        currentPath?.let { drawStyledStroke(canvas, it, currentColor, currentWidth, currentStyle, currentPoints) }
-        canvas.restoreToCount(viewportSave)
+        strokes.forEach { drawStroke(canvas, it.path, it.color, it.width, it.style, it.points) }
+        path?.let { drawStroke(canvas, it, color, strokeSize, style, points) }
+        canvas.restore()
     }
 
-    private fun drawStyledStroke(canvas: Canvas, path: Path, color: Int, width: Float, style: BrushStyle, points: List<PointF>) {
-        ink.maskFilter = null; ink.pathEffect = null; ink.alpha = 255; ink.strokeCap = Paint.Cap.ROUND
-        when (style) {
-            BrushStyle.LINER -> { ink.color = color; ink.strokeWidth = width; canvas.drawPath(path, ink) }
-            BrushStyle.PENCIL -> {
-                ink.color = color; ink.alpha = 185; ink.strokeWidth = max(1f, width * 0.75f)
-                ink.pathEffect = DashPathEffect(floatArrayOf(3f, 2f), 0f); canvas.drawPath(path, ink)
-            }
+    private fun line(
+        canvas: Canvas, p: Path, c: Int, w: Float, alpha: Int = 255,
+        blur: Float = 0f, cap: Paint.Cap = Paint.Cap.ROUND, effect: PathEffect? = null
+    ) {
+        ink.color = c
+        ink.alpha = alpha
+        ink.strokeWidth = w
+        ink.strokeCap = cap
+        ink.pathEffect = effect
+        ink.maskFilter = if (blur > 0f) BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL) else null
+        canvas.drawPath(p, ink)
+    }
+
+    private fun drawStroke(canvas: Canvas, p: Path, c: Int, w: Float, s: BrushStyle, pts: List<PointF>) {
+        when (s) {
+            BrushStyle.LINER -> line(canvas, p, c, w)
+            BrushStyle.PENCIL -> line(canvas, p, c, max(1f, w * 0.75f), 185,
+                effect = DashPathEffect(floatArrayOf(3f, 2f), 0f))
             BrushStyle.CHARCOAL -> {
-                ink.color = color; ink.alpha = 140; ink.strokeWidth = width * 1.4f
-                ink.maskFilter = BlurMaskFilter(max(1f, width * 0.45f), BlurMaskFilter.Blur.NORMAL); canvas.drawPath(path, ink)
-                ink.maskFilter = null; ink.alpha = 210; ink.pathEffect = DashPathEffect(floatArrayOf(2f, 4f), 1f); canvas.drawPath(path, ink)
+                line(canvas, p, c, w * 1.4f, 140, blur = max(1f, w * 0.45f))
+                line(canvas, p, c, w * 1.4f, 210, effect = DashPathEffect(floatArrayOf(2f, 4f), 1f))
             }
             BrushStyle.WATERCOLOR -> {
-                ink.color = color; ink.alpha = 55; ink.strokeWidth = width * 2.2f
-                ink.maskFilter = BlurMaskFilter(max(2f, width * 0.9f), BlurMaskFilter.Blur.NORMAL); canvas.drawPath(path, ink)
-                ink.alpha = 85; ink.strokeWidth = width * 1.3f; canvas.drawPath(path, ink)
+                line(canvas, p, c, w * 2.2f, 55, blur = max(2f, w * 0.9f))
+                line(canvas, p, c, w * 1.3f, 85, blur = max(2f, w * 0.9f))
             }
-            BrushStyle.MARKER -> { ink.color = color; ink.alpha = 110; ink.strokeCap = Paint.Cap.SQUARE; ink.strokeWidth = width * 1.6f; canvas.drawPath(path, ink) }
-            BrushStyle.SPRAY -> {
-                fillPaint.color = color; fillPaint.alpha = 170
-                val rnd = Random(points.size * 31 + color); val radius = width * 1.8f
-                for (pt in points) repeat(5) {
-                    val a = rnd.nextFloat() * 2f * PI.toFloat(); val d = rnd.nextFloat() * radius
-                    canvas.drawCircle(pt.x + cos(a) * d, pt.y + sin(a) * d, max(0.8f, width * 0.16f), fillPaint)
-                }
-            }
-            BrushStyle.STAMP_STAR -> {
-                fillPaint.color = color; fillPaint.alpha = 220; var lastPt: PointF? = null; val step = max(18f, width * 3.2f)
-                for (pt in points) if (lastPt == null || hypot(pt.x - lastPt.x, pt.y - lastPt.y) >= step) {
-                    drawStar(canvas, pt.x, pt.y, width * 1.4f, fillPaint); lastPt = pt
-                }
-            }
-            BrushStyle.STAMP_LEAF -> {
-                fillPaint.color = color; fillPaint.alpha = 210; var lastPt: PointF? = null; val step = max(20f, width * 3.4f)
-                for (i in points.indices) {
-                    val pt = points[i]
-                    if (lastPt == null || hypot(pt.x - lastPt.x, pt.y - lastPt.y) >= step) {
-                        canvas.save(); canvas.translate(pt.x, pt.y); canvas.rotate((i * 37) % 360f)
-                        val r = width * 1.5f
-                        canvas.drawPath(Path().apply { moveTo(0f, -r); quadTo(r * 0.9f, 0f, 0f, r); quadTo(-r * 0.9f, 0f, 0f, -r) }, fillPaint)
-                        canvas.restore(); lastPt = pt
-                    }
-                }
-            }
-            BrushStyle.CALLIGRAPHY -> { ink.color = color; ink.strokeCap = Paint.Cap.BUTT; ink.strokeWidth = width * 1.35f; canvas.drawPath(path, ink) }
+            BrushStyle.MARKER -> line(canvas, p, c, w * 1.6f, 110, cap = Paint.Cap.SQUARE)
+            BrushStyle.CALLIGRAPHY -> line(canvas, p, c, w * 1.35f, cap = Paint.Cap.BUTT)
             BrushStyle.NEON -> {
-                ink.color = color; ink.alpha = 110; ink.strokeWidth = width * 2.4f
-                ink.maskFilter = BlurMaskFilter(max(3f, width * 1.1f), BlurMaskFilter.Blur.NORMAL); canvas.drawPath(path, ink)
-                ink.maskFilter = null; ink.color = Color.WHITE; ink.alpha = 240; ink.strokeWidth = max(1.2f, width * 0.55f); canvas.drawPath(path, ink)
+                line(canvas, p, c, w * 2.4f, 110, blur = max(3f, w * 1.1f))
+                line(canvas, p, Color.WHITE, max(1.2f, w * 0.55f), 240)
             }
-            BrushStyle.SMUDGE -> {
-                ink.color = Color.WHITE; ink.alpha = 95; ink.strokeWidth = width * 2.0f
-                ink.maskFilter = BlurMaskFilter(max(3f, width * 1.2f), BlurMaskFilter.Blur.NORMAL); canvas.drawPath(path, ink)
+            BrushStyle.SMUDGE -> line(canvas, p, Color.WHITE, w * 2f, 95, blur = max(3f, w * 1.2f))
+            BrushStyle.ERASER -> line(canvas, p, Color.WHITE, w * 1.8f)
+            BrushStyle.SPRAY -> {
+                dots.color = c
+                dots.alpha = 170
+                val random = Random(c)
+                for (pt in pts) repeat(5) {
+                    val a = random.nextFloat() * 2f * PI.toFloat()
+                    val d = random.nextFloat() * w * 1.8f
+                    canvas.drawCircle(pt.x + cos(a) * d, pt.y + sin(a) * d, max(0.8f, w * 0.16f), dots)
+                }
             }
-            BrushStyle.ERASER -> { ink.color = Color.WHITE; ink.alpha = 255; ink.strokeWidth = width * 1.8f; canvas.drawPath(path, ink) }
+            BrushStyle.STAMP_STAR -> stamps(canvas, pts, c, max(18f, w * 3.2f)) { _ -> star(w * 1.4f) }
+            BrushStyle.STAMP_LEAF -> stamps(canvas, pts, c, max(20f, w * 3.4f)) { i ->
+                val r = w * 1.5f
+                val leaf = Path().apply {
+                    moveTo(0f, -r); quadTo(r * 0.9f, 0f, 0f, r); quadTo(-r * 0.9f, 0f, 0f, -r)
+                }
+                leaf.transform(Matrix().apply { setRotate((i * 37) % 360f) })
+                leaf
+            }
         }
-        ink.maskFilter = null; ink.pathEffect = null
     }
 
-    private fun drawStar(c: Canvas, cx: Float, cy: Float, r: Float, paint: Paint) {
-        val star = Path()
+    private fun stamps(canvas: Canvas, pts: List<PointF>, c: Int, gap: Float, shape: (Int) -> Path) {
+        dots.color = c
+        dots.alpha = 215
+        var last: PointF? = null
+        pts.forEachIndexed { i, pt ->
+            val prev = last
+            if (prev == null || hypot(pt.x - prev.x, pt.y - prev.y) >= gap) {
+                canvas.save()
+                canvas.translate(pt.x, pt.y)
+                canvas.drawPath(shape(i), dots)
+                canvas.restore()
+                last = pt
+            }
+        }
+    }
+
+    private fun star(r: Float) = Path().apply {
         for (i in 0 until 10) {
             val radius = if (i % 2 == 0) r else r * 0.42f
-            val angle = Math.toRadians((i * 36 - 90).toDouble())
-            val x = cx + (cos(angle) * radius).toFloat(); val y = cy + (sin(angle) * radius).toFloat()
-            if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+            val a = Math.toRadians(i * 36.0 - 90.0)
+            val x = (cos(a) * radius).toFloat()
+            val y = (sin(a) * radius).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
         }
-        star.close(); c.drawPath(star, paint)
+        close()
     }
 
-    private fun finishAndEvaluateStroke() {
-        val rawPath = currentPath ?: return
-        strokes.add(Stroke(Path(rawPath), currentColor, currentWidth, currentStyle, currentPoints.toList()))
+    // ---------- Касания ----------
 
-        val stageSteps = TemplateArtRenderer.buildPaths(practiceMode, template).steps.filter { it.stage == guideStage }
-        if (currentStyle != BrushStyle.ERASER && activeStepIndexInStage in stageSteps.indices) {
-            val activeStep = stageSteps[activeStepIndexInStage]
-            val rad = if (activeStep.isFillZone) max(20f, currentWidth * 1.45f) else max(18f, currentWidth * 1.35f)
-            for (pt in currentPoints) {
-                currentStepAccumulatedPoints.add(pt to rad)
-            }
+    private fun toCanvas(x: Float, y: Float): PointF {
+        val inverse = Matrix()
+        viewport.invert(inverse)
+        val p = floatArrayOf(x, y)
+        inverse.mapPoints(p)
+        return PointF(p[0], p[1])
+    }
 
-            val verdict = evaluator.evaluateStepAccumulated(
-                accumulatedPointsView = currentStepAccumulatedPoints,
-                viewWidth = width,
-                viewHeight = height,
-                step = activeStep,
-                completedStepsInStage = activeStepIndexInStage,
-                totalStepsInStage = stageSteps.size
-            )
+    private fun addPoint(x: Float, y: Float) {
+        val p = toCanvas(x, y)
+        path?.lineTo(p.x, p.y)
+        points.add(p)
+    }
 
-            if (verdict.accepted) {
-                currentStepAccumulatedPoints.clear()
-                val nextIdx = activeStepIndexInStage + 1
-                activeStepIndexInStage = nextIdx
-                onStepEvaluated?.invoke(verdict, nextIdx)
+    private fun widthFor(e: MotionEvent, i: Int): Float {
+        val stylus = e.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS
+        val pressure = if (stylus) e.getPressure(i).coerceIn(0.15f, 1.5f) else 0.65f
+        val tilt = if (stylus) e.getAxisValue(MotionEvent.AXIS_TILT, i).coerceIn(0f, 1.2f) else 0f
+        val soft = brushStyle == BrushStyle.PENCIL || brushStyle == BrushStyle.CHARCOAL
+        val base = if (brushStyle == BrushStyle.CALLIGRAPHY) 0.35f + pressure * 1.15f
+        else 0.55f + pressure * 0.65f
+        return max(0.8f, brushWidth * base * if (soft) 1f + tilt * 0.8f else 1f)
+    }
+
+    private fun cancelStroke() {
+        path = null
+        points.clear()
+        pointerId = MotionEvent.INVALID_POINTER_ID
+    }
+
+    private fun rememberFingers(e: MotionEvent) {
+        val dx = e.getX(1) - e.getX(0)
+        val dy = e.getY(1) - e.getY(0)
+        lastX = (e.getX(0) + e.getX(1)) / 2f
+        lastY = (e.getY(0) + e.getY(1)) / 2f
+        lastSpan = hypot(dx, dy)
+        lastAngle = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
+    }
+
+    private fun moveViewport(e: MotionEvent) {
+        val oldX = lastX
+        val oldY = lastY
+        val oldSpan = lastSpan
+        val oldAngle = lastAngle
+        rememberFingers(e)
+        if (oldSpan <= 0f) return
+
+        val values = FloatArray(9)
+        viewport.getValues(values)
+        val current = hypot(values[Matrix.MSCALE_X], values[Matrix.MSKEW_Y])
+        val target = (current * lastSpan / oldSpan).coerceIn(0.6f, 5f)
+        var turn = lastAngle - oldAngle
+        if (turn > 180f) turn -= 360f
+        if (turn < -180f) turn += 360f
+
+        viewport.postTranslate(lastX - oldX, lastY - oldY)
+        viewport.postScale(target / current, target / current, lastX, lastY)
+        viewport.postRotate(turn, lastX, lastY)
+        invalidate()
+    }
+
+    private fun finishStroke() {
+        val drawn = path ?: return
+        if (points.size == 1) drawn.lineTo(points[0].x + 0.1f, points[0].y)
+
+        val active = activeStep()
+        var stage = -1
+        var step = -1
+        var verdict: StrokeVerdict? = null
+
+        if (style != BrushStyle.ERASER && active != null) {
+            if (isOnTarget(active)) {
+                stage = guideStage
+                step = activeStepIndexInStage
+                points.forEach { stepPoints.add(it to radiusFor(active, strokeSize)) }
+                verdict = evaluate(active)
             } else {
-                onStepEvaluated?.invoke(verdict, activeStepIndexInStage)
+                verdict = evaluate(active).copy(accepted = false, message = "Мимо: ведите по выделенному участку")
             }
         }
 
-        currentPath = null
-        currentPoints.clear()
-        activePointerId = MotionEvent.INVALID_POINTER_ID
+        strokes.add(DrawingStrokeSnapshot(Path(drawn), color, strokeSize, style, points.toList(), stage, step))
+        cancelStroke()
+
+        verdict?.let {
+            if (it.accepted) activeStepIndexInStage += 1
+            onStepEvaluated?.invoke(it, activeStepIndexInStage)
+        }
+        onStrokesChanged?.invoke()
         invalidate()
     }
 
@@ -298,92 +382,50 @@ class DrawingView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                activePointerId = event.getPointerId(event.actionIndex)
-                currentColor = brushColor; currentStyle = brushStyle
-                currentWidth = pressureWidth(event, event.actionIndex)
-                val pt = viewToCanvas(event.getX(event.actionIndex), event.getY(event.actionIndex))
-                currentPoints.clear(); currentPoints.add(pt)
-                currentPath = Path().apply { moveTo(pt.x, pt.y) }
-                invalidate(); return true
+                pointerId = event.getPointerId(0)
+                color = brushColor
+                style = brushStyle
+                strokeSize = widthFor(event, 0)
+                val p = toCanvas(event.x, event.y)
+                points.clear()
+                points.add(p)
+                path = Path().apply { moveTo(p.x, p.y) }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                currentPath = null; currentPoints.clear()
-                activePointerId = MotionEvent.INVALID_POINTER_ID
-                lastFocusX = (event.getX(0) + event.getX(1)) / 2f
-                lastFocusY = (event.getY(0) + event.getY(1)) / 2f
-                lastSpan = pointerSpan(event)
-                lastAngle = pointerAngle(event)
-                return true
+                cancelStroke()
+                rememberFingers(event)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (event.pointerCount >= 2) {
-                    val focusX = (event.getX(0) + event.getX(1)) / 2f
-                    val focusY = (event.getY(0) + event.getY(1)) / 2f
-                    val span = pointerSpan(event)
-                    val angle = pointerAngle(event)
-
-                    if (lastSpan > 0f && span > 0f) {
-                        val factor = (span / lastSpan).coerceIn(0.85f, 1.18f)
-                        scaleFactor = (scaleFactor * factor).coerceIn(0.6f, 5f)
+                    moveViewport(event)
+                } else if (path != null) {
+                    val i = event.findPointerIndex(pointerId)
+                    if (i >= 0) {
+                        for (h in 0 until event.historySize) {
+                            addPoint(event.getHistoricalX(i, h), event.getHistoricalY(i, h))
+                        }
+                        addPoint(event.getX(i), event.getY(i))
+                        strokeSize = widthFor(event, i)
                     }
-                    var deltaAngle = angle - lastAngle
-                    while (deltaAngle > 180f) deltaAngle -= 360f
-                    while (deltaAngle < -180f) deltaAngle += 360f
-                    rotationDegrees = (rotationDegrees + deltaAngle) % 360f
-
-                    translateX += focusX - lastFocusX
-                    translateY += focusY - lastFocusY
-                    lastFocusX = focusX; lastFocusY = focusY
-                    lastSpan = span; lastAngle = angle
-                    invalidate(); return true
                 }
-                val path = currentPath ?: return true
-                val pointerIndex = event.findPointerIndex(activePointerId)
-                if (pointerIndex == -1) return true
-                for (h in 0 until event.historySize) {
-                    val hpt = viewToCanvas(event.getHistoricalX(pointerIndex, h), event.getHistoricalY(pointerIndex, h))
-                    path.lineTo(hpt.x, hpt.y); currentPoints.add(hpt)
-                }
-                val pt = viewToCanvas(event.getX(pointerIndex), event.getY(pointerIndex))
-                path.lineTo(pt.x, pt.y); currentPoints.add(pt)
-                currentWidth = pressureWidth(event, pointerIndex)
-                invalidate(); return true
             }
-            MotionEvent.ACTION_POINTER_UP -> { lastSpan = 0f; activePointerId = MotionEvent.INVALID_POINTER_ID; return true }
+            MotionEvent.ACTION_POINTER_UP -> lastSpan = 0f
             MotionEvent.ACTION_UP -> {
-                if (currentPath != null) finishAndEvaluateStroke()
-                activePointerId = MotionEvent.INVALID_POINTER_ID; parent?.requestDisallowInterceptTouchEvent(false); performClick(); return true
+                finishStroke()
+                parent?.requestDisallowInterceptTouchEvent(false)
+                performClick()
             }
             MotionEvent.ACTION_CANCEL -> {
-                currentPath = null; currentPoints.clear()
-                activePointerId = MotionEvent.INVALID_POINTER_ID; lastSpan = 0f
-                parent?.requestDisallowInterceptTouchEvent(false); invalidate(); return true
+                cancelStroke()
+                parent?.requestDisallowInterceptTouchEvent(false)
             }
         }
+        invalidate()
         return true
     }
 
-    private fun pointerSpan(event: MotionEvent): Float {
-        if (event.pointerCount < 2) return 0f
-        val dx = event.getX(0) - event.getX(1); val dy = event.getY(0) - event.getY(1)
-        return sqrt(dx * dx + dy * dy)
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
     }
-
-    private fun pointerAngle(event: MotionEvent): Float {
-        if (event.pointerCount < 2) return 0f
-        val dx = event.getX(1) - event.getX(0)
-        val dy = event.getY(1) - event.getY(0)
-        return Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-    }
-
-    private fun pressureWidth(event: MotionEvent, index: Int): Float {
-        val isStylus = event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS
-        val pressure = if (isStylus) event.getPressure(index).coerceIn(0.15f, 1.5f) else 0.65f
-        val tilt = if (isStylus) event.getAxisValue(MotionEvent.AXIS_TILT, index).coerceIn(0f, 1.2f) else 0f
-        val tiltBoost = if (brushStyle == BrushStyle.PENCIL || brushStyle == BrushStyle.CHARCOAL) 1f + tilt * 0.8f else 1f
-        val calligBoost = if (brushStyle == BrushStyle.CALLIGRAPHY) 0.35f + pressure * 1.15f else 0.55f + pressure * 0.65f
-        return max(0.8f, brushWidth * calligBoost * tiltBoost)
-    }
-
-    override fun performClick(): Boolean { super.performClick(); return true }
 }
