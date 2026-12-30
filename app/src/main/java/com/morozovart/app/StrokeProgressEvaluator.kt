@@ -3,105 +3,178 @@ package com.morozovart.app
 import android.graphics.Path
 import android.graphics.PathMeasure
 import android.graphics.PointF
-import android.graphics.Region
-import kotlin.math.hypot
-import kotlin.math.min
+import kotlin.math.*
 
-data class StageEvaluationResult(
-    val percent: Int,
-    val remainingCanvasPoints: List<PointF>
+data class StrokeVerdict(
+    val accepted: Boolean,
+    val scorePercent: Int,
+    val message: String,
+    val stagePercent: Int
 )
 
 class StrokeProgressEvaluator {
-    private var cachedTemplateIndex = -1
-    private var outlineTargets: List<PointF> = emptyList()
-    private var fillTargets: List<PointF> = emptyList()
-    private var detailTargets: List<PointF> = emptyList()
 
-    fun invalidateCache() {
-        cachedTemplateIndex = -1
-    }
-
-    private fun ensureTargets(template: Int) {
-        if (cachedTemplateIndex == template && outlineTargets.isNotEmpty()) return
-        cachedTemplateIndex = template
-        val paths = TemplateArtRenderer.buildPaths(template)
-        outlineTargets = samplePathPoints(paths.outline, step = 12f)
-        detailTargets = samplePathPoints(paths.details, step = 12f)
-
-        val region = Region()
-        val clip = Region(0, 0, 320, 320)
-        region.setPath(paths.fillArea, clip)
-        val grid = mutableListOf<PointF>()
-        for (y in 24..296 step 18) {
-            for (x in 24..296 step 18) {
-                if (region.contains(x, y)) grid.add(PointF(x.toFloat(), y.toFloat()))
-            }
-        }
-        fillTargets = grid
-    }
-
-    private fun samplePathPoints(path: Path, step: Float): List<PointF> {
-        val list = mutableListOf<PointF>()
+    private fun samplePath(path: Path, step: Float = 8f): List<PointF> {
+        val result = mutableListOf<PointF>()
         val pm = PathMeasure(path, false)
         val pos = FloatArray(2)
         do {
             val len = pm.length
-            var dist = 0f
-            while (dist <= len) {
-                if (pm.getPosTan(dist, pos, null)) {
-                    list.add(PointF(pos[0], pos[1]))
+            var d = 0f
+            while (d <= len) {
+                if (pm.getPosTan(d, pos, null)) {
+                    result.add(PointF(pos[0], pos[1]))
                 }
-                dist += step
+                d += step
             }
         } while (pm.nextContour())
-        return list
+        return result
     }
 
-    fun evaluate(
+    fun evaluateStrokeAgainstStep(
+        userPointsView: List<PointF>,
+        pressures: List<Float>,
+        isStylus: Boolean,
         viewWidth: Int,
         viewHeight: Int,
-        template: Int,
-        guideStage: Int,
-        strokePointsWithRadius: List<Pair<PointF, Float>>
-    ): StageEvaluationResult {
-        if (viewWidth <= 0 || viewHeight <= 0) return StageEvaluationResult(0, emptyList())
-        ensureTargets(template)
+        step: GuidedStep,
+        completedStepsInStage: Int,
+        totalStepsInStage: Int
+    ): StrokeVerdict {
+        val baseStagePct = if (totalStepsInStage == 0) 100
+        else ((completedStepsInStage.toFloat() / totalStepsInStage) * 100f).toInt()
 
-        val targets = when (guideStage) {
-            0 -> outlineTargets
-            1 -> fillTargets
-            else -> detailTargets
+        if (userPointsView.size < 2 || viewWidth <= 0 || viewHeight <= 0) {
+            return StrokeVerdict(false, 0, "Проведите более длинный штрих по подсказке", baseStagePct)
         }
-        if (targets.isEmpty()) return StageEvaluationResult(100, emptyList())
 
         val side = min(viewWidth, viewHeight) * 0.88f
         val offsetX = (viewWidth - side) / 2f
-        val offsetY = (viewHeight - side) / 2f
+        val offsetY = (heightOrW(viewHeight) - side) / 2f
         val scale = side / 320f
 
-        val remaining = mutableListOf<PointF>()
-        var hitCount = 0
+        // Переводим точки пользователя в координаты 320x320 эталона
+        val userNorm = userPointsView.map {
+            PointF((it.x - offsetX) / scale, (it.y - offsetY) / scale)
+        }
 
-        for (t in targets) {
-            val tx = offsetX + t.x * scale
-            val ty = offsetY + t.y * scale
-            var hit = false
-            for ((pt, rad) in strokePointsWithRadius) {
-                if (hypot(pt.x - tx, pt.y - ty) <= rad) {
-                    hit = true
-                    break
+        val targetPts = samplePath(step.path, step = 7f)
+        if (targetPts.size < 2) {
+            val nextPct = (((completedStepsInStage + 1).toFloat() / totalStepsInStage) * 100f).toInt().coerceIn(0, 100)
+            return StrokeVerdict(true, 100, "Отлично! 100%", nextPct)
+        }
+
+        // 1. Позиционная точность + старт и финиш (45%)
+        val tolerance = if (step.isFillZone) 42f else 28f
+        var closeCount = 0
+        for (u in userNorm) {
+            var minDist = Float.MAX_VALUE
+            for (t in targetPts) {
+                val d = hypot(u.x - t.x, u.y - t.y)
+                if (d < minDist) minDist = d
+            }
+            if (minDist <= tolerance) closeCount++
+        }
+        val userCoverage = closeCount.toFloat() / userNorm.size.toFloat()
+
+        var targetCovered = 0
+        for (t in targetPts) {
+            var minDist = Float.MAX_VALUE
+            for (u in userNorm) {
+                val d = hypot(u.x - t.x, u.y - t.y)
+                if (d < minDist) minDist = d
+            }
+            if (minDist <= tolerance) targetCovered++
+        }
+        val targetCoverage = targetCovered.toFloat() / targetPts.size.toFloat()
+        val posScore = (userCoverage * 0.45f + targetCoverage * 0.55f).coerceIn(0f, 1f)
+
+        // 2. Угол и направление движения (25%)
+        val tStart = targetPts.first()
+        val tEnd = targetPts.last()
+        val tDx = tEnd.x - tStart.x
+        val tDy = tEnd.y - tStart.y
+        val tLen = hypot(tDx, tDy)
+
+        val uStart = userNorm.first()
+        val uEnd = userNorm.last()
+        val uDx = uEnd.x - uStart.x
+        val uDy = uEnd.y - uStart.y
+        val uLen = hypot(uDx, uDy)
+
+        val dirScore = if (tLen < 12f || uLen < 8f || step.isFillZone) {
+            1.0f // для замкнутых кругов и штриховки направление свободное
+        } else {
+            val dot = (tDx * uDx + tDy * uDy) / (tLen * uLen)
+            if (dot < -0.15f) {
+                return StrokeVerdict(
+                    accepted = false,
+                    scorePercent = 35,
+                    message = "Неверное направление! Ведите линию по стрелке",
+                    stagePercent = baseStagePct
+                )
+            }
+            ((dot + 0.2f) / 1.2f).coerceIn(0f, 1f)
+        }
+
+        // 3. Плавность и кривизна без резких скачков (15%)
+        var sharpTurns = 0
+        if (userNorm.size >= 4) {
+            for (i in 1 until userNorm.size - 1) {
+                val v1x = userNorm[i].x - userNorm[i - 1].x
+                val v1y = userNorm[i].y - userNorm[i - 1].y
+                val v2x = userNorm[i + 1].x - userNorm[i].x
+                val v2y = userNorm[i + 1].y - userNorm[i].y
+                val l1 = hypot(v1x, v1y)
+                val l2 = hypot(v2x, v2y)
+                if (l1 > 2f && l2 > 2f) {
+                    val cosA = (v1x * v2x + v1y * v2y) / (l1 * l2)
+                    if (cosA < -0.3f) sharpTurns++
                 }
             }
-            if (hit) {
-                hitCount++
-            } else {
-                remaining.add(PointF(tx, ty))
+        }
+        val smoothnessScore = if (step.isFillZone) 1.0f
+        else (1f - (sharpTurns.toFloat() / max(4, userNorm.size / 3))).coerceIn(0.3f, 1f)
+
+        // 4. Сила нажима при работе со стилусом (15%)
+        val pressureScore = if (!isStylus || pressures.isEmpty()) {
+            0.95f
+        } else {
+            val avgP = pressures.average().toFloat()
+            when {
+                avgP < step.expectedPressure.start -> (0.7f + (avgP / step.expectedPressure.start) * 0.3f).coerceIn(0.5f, 1f)
+                avgP > step.expectedPressure.endInclusive -> 0.78f
+                else -> 1.0f
             }
         }
 
-        val rawRatio = hitCount.toFloat() / targets.size.toFloat()
-        val pct = ((rawRatio / 0.85f) * 100f).toInt().coerceIn(0, 100)
-        return StageEvaluationResult(pct, if (pct >= 100) emptyList() else remaining)
+        val totalScore = ((posScore * 0.45f + dirScore * 0.25f + smoothnessScore * 0.15f + pressureScore * 0.15f) * 100f)
+            .toInt().coerceIn(0, 100)
+
+        return if (totalScore >= 72) {
+            val nextPct = (((completedStepsInStage + 1).toFloat() / totalStepsInStage) * 100f).toInt().coerceIn(0, 100)
+            StrokeVerdict(
+                accepted = true,
+                scorePercent = totalScore,
+                message = "Точность $totalScore% — штрих выровнен!",
+                stagePercent = nextPct
+            )
+        } else {
+            val reason = when {
+                targetCoverage < 0.45f -> "Линия слишком короткая — доведите до конца стрелки"
+                userCoverage < 0.45f -> "Линия ушла в сторону от контура ($totalScore%)"
+                smoothnessScore < 0.6f -> "Линия дрожит — проведите плавнее ($totalScore%)"
+                else -> "Точность $totalScore% (нужно от 72%) — повторите мазок"
+            }
+            StrokeVerdict(
+                accepted = false,
+                scorePercent = totalScore,
+                message = reason,
+                stagePercent = baseStagePct
+            )
+        }
     }
+
+    private fun heightOrW(h: Int): Int = h
 }
+
