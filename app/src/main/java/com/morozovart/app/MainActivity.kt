@@ -73,7 +73,7 @@ private fun MorozovArtApp() {
 private fun GalleryScreen(savedDrawings: Map<Int, List<DrawingStrokeSnapshot>>, onSelectTemplate: (Int) -> Unit) {
     Column(Modifier.fillMaxSize().background(Color(0xFFF7F8F6)).padding(horizontal = 16.dp, vertical = 14.dp)) {
         Text("MorozovArt", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
-        Text("Выберите контур для пошагового тренажёра", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF6D7B75))
+        Text("Выберите контур для пошагового рисования", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF6D7B75))
         Spacer(Modifier.height(14.dp))
 
         LazyVerticalGrid(
@@ -125,9 +125,8 @@ private fun StudioScreen(
     var stepInStage by remember { mutableIntStateOf(0) }
     var stageProgress by remember { mutableIntStateOf(0) }
 
-    var verdictText by remember { mutableStateOf("Ведите линию по красной стрелке") }
-    var verdictIsError by remember { mutableStateOf(false) }
-    var attempts by remember { mutableIntStateOf(0) }
+    var statusText by remember { mutableStateOf("Обведите выделенный контур удобными для вас штрихами") }
+    var strokesCount by remember { mutableIntStateOf(0) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
 
     var brushSize by remember { mutableFloatStateOf(5f) }
@@ -156,7 +155,7 @@ private fun StudioScreen(
                 Text(TemplateArtRenderer.titles[templateIndex], style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
             }
             Text(
-                "⏱ ${elapsedSeconds / 60}:${(elapsedSeconds % 60).toString().padStart(2, '0')} • Попыток: $attempts",
+                "⏱ ${elapsedSeconds / 60}:${(elapsedSeconds % 60).toString().padStart(2, '0')} • Штрихов: $strokesCount",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFF52645C)
             )
@@ -174,8 +173,7 @@ private fun StudioScreen(
                             guideStage = idx
                             stepInStage = 0
                             stageProgress = 0
-                            verdictIsError = false
-                            verdictText = if (idx == 1) "Закрасьте выделенную область" else "Этап ${idx + 1}: следуйте за стрелкой"
+                            statusText = if (idx == 1) "Закрасьте выделенную область" else "Зарисуйте выделенный участок"
                         }
                     },
                     label = { Text(if (isUnlocked) label else "🔒 $label", maxLines = 1) },
@@ -185,14 +183,14 @@ private fun StudioScreen(
         }
 
         Surface(
-            color = if (verdictIsError) Color(0xFFFDECEA) else Color(0xFFEBF3EF),
+            color = Color(0xFFEBF3EF),
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
         ) {
             Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
-                    Text("Шаг: $currentStepTitle ($stageProgress%)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
-                    Text(verdictText, style = MaterialTheme.typography.labelSmall, color = if (verdictIsError) Color(0xFFC62828) else Color(0xFF2E7D32))
+                    Text("$currentStepTitle ($stageProgress%)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
+                    Text(statusText, style = MaterialTheme.typography.labelSmall, color = Color(0xFF2E7D32))
                 }
                 if (stageProgress >= 100 && guideStage < 2) {
                     Button(
@@ -202,8 +200,7 @@ private fun StudioScreen(
                             guideStage = next
                             stepInStage = 0
                             stageProgress = 0
-                            verdictIsError = false
-                            verdictText = if (next == 1) "Закрасьте выделенную область" else "Прорисуйте объём и прожилки по стрелкам"
+                            statusText = if (next == 1) "Закрасьте выделенную область" else "Прорисуйте объём и тонкие детали"
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier.height(30.dp)
@@ -233,12 +230,11 @@ private fun StudioScreen(
                     view.brushColor = palette[selectedColor].color
                     view.brushStyle = selectedBrush
                     view.onStepEvaluated = { verdict, nextStepIdx ->
-                        attempts++
-                        verdictIsError = !verdict.accepted
-                        verdictText = verdict.message
+                        strokesCount++
+                        statusText = verdict.message
+                        stageProgress = verdict.stagePercent
                         if (verdict.accepted) {
                             stepInStage = nextStepIdx
-                            stageProgress = verdict.stagePercent
                             if (verdict.stagePercent >= 100 && unlockedStage == guideStage && unlockedStage < 2) {
                                 unlockedStage = guideStage + 1
                             }
@@ -288,8 +284,8 @@ private fun StudioScreen(
                 drawingView?.clearStrokes()
                 savedDrawings[templateIndex] = emptyList()
                 guideStage = 0; unlockedStage = 0; stepInStage = 0; stageProgress = 0
-                attempts = 0; elapsedSeconds = 0; verdictIsError = false
-                verdictText = "Ведите линию по красной стрелке"
+                strokesCount = 0; elapsedSeconds = 0
+                statusText = "Обведите выделенный контур удобными для вас штрихами"
             }, modifier = Modifier.weight(1f)) { Text("Сброс") }
         }
     }
