@@ -47,6 +47,14 @@ class DrawingView(context: Context) : View(context) {
 
     var onStepEvaluated: ((StrokeVerdict, Int) -> Unit)? = null
 
+    var practiceMode: PracticeMode = PracticeMode.LESSONS
+        set(value) {
+            if (field != value) {
+                field = value
+                currentStepAccumulatedPoints.clear()
+                invalidate()
+            }
+        }
     var template: Int = 0
         set(value) {
             if (field != value) {
@@ -79,7 +87,6 @@ class DrawingView(context: Context) : View(context) {
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
-    // Мягкая полупрозрачная маска выделения активного контура и зоны (без стрелочек и цветных пятен)
     private val activeContourMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x42546E7A.toInt()
         style = Paint.Style.STROKE
@@ -159,10 +166,9 @@ class DrawingView(context: Context) : View(context) {
             val save = canvas.save()
             canvas.translate(offsetX, offsetY)
             canvas.scale(scale, scale)
-            TemplateArtRenderer.draw(canvas, template, guideStage)
+            TemplateArtRenderer.draw(canvas, practiceMode, template, guideStage)
 
-            // Выделяем только активный контур/зону мягкой маской прозрачности
-            val stageSteps = TemplateArtRenderer.buildPaths(template).steps.filter { it.stage == guideStage }
+            val stageSteps = TemplateArtRenderer.buildPaths(practiceMode, template).steps.filter { it.stage == guideStage }
             if (activeStepIndexInStage in stageSteps.indices) {
                 val activeStep = stageSteps[activeStepIndexInStage]
                 if (activeStep.isFillZone) {
@@ -253,10 +259,9 @@ class DrawingView(context: Context) : View(context) {
 
     private fun finishAndEvaluateStroke() {
         val rawPath = currentPath ?: return
-        // Всегда сохраняем живой штрих пользователя без подмены и удаления
         strokes.add(Stroke(Path(rawPath), currentColor, currentWidth, currentStyle, currentPoints.toList()))
 
-        val stageSteps = TemplateArtRenderer.buildPaths(template).steps.filter { it.stage == guideStage }
+        val stageSteps = TemplateArtRenderer.buildPaths(practiceMode, template).steps.filter { it.stage == guideStage }
         if (currentStyle != BrushStyle.ERASER && activeStepIndexInStage in stageSteps.indices) {
             val activeStep = stageSteps[activeStepIndexInStage]
             val rad = if (activeStep.isFillZone) max(20f, currentWidth * 1.45f) else max(18f, currentWidth * 1.35f)
