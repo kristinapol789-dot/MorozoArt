@@ -7,11 +7,10 @@ import kotlin.math.min
 
 data class GuidedStep(
     val id: Int,
-    val stage: Int, // 0 = Контур, 1 = Заливка (свободное закрашивание), 2 = Объём и детали
+    val stage: Int, // 0 = Контур, 1 = Заливка, 2 = Объём и детали
     val title: String,
     val path: Path,
-    val isFillZone: Boolean = false,
-    val expectedPressure: ClosedFloatingPointRange<Float> = 0.2f..1.0f
+    val isFillZone: Boolean = false
 )
 
 data class TemplatePaths(
@@ -29,12 +28,12 @@ object TemplateArtRenderer {
     )
 
     private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFD0D5D8.toInt(); style = Paint.Style.STROKE
-        strokeWidth = 1.7f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        color = 0xFFD2D6D9.toInt(); style = Paint.Style.STROKE
+        strokeWidth = 1.6f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFBCC3C7.toInt(); style = Paint.Style.STROKE
-        strokeWidth = 1.3f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        color = 0xFFBEC4C8.toInt(); style = Paint.Style.STROKE
+        strokeWidth = 1.2f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
 
     private fun seg(build: Path.() -> Unit): Path = Path().apply(build)
@@ -46,8 +45,8 @@ object TemplateArtRenderer {
         val steps = mutableListOf<GuidedStep>()
         var stepId = 0
 
-        fun addStep(stage: Int, title: String, path: Path, isFill: Boolean = false, pressure: ClosedFloatingPointRange<Float> = 0.2f..1.0f) {
-            steps.add(GuidedStep(stepId++, stage, title, path, isFill, pressure))
+        fun addStep(stage: Int, title: String, path: Path, isFill: Boolean = false) {
+            steps.add(GuidedStep(stepId++, stage, title, path, isFill))
             when (stage) {
                 0 -> out.addPath(path)
                 1 -> fill.addPath(path)
@@ -56,156 +55,203 @@ object TemplateArtRenderer {
         }
 
         when (index) {
-            0 -> { // Орхидея (высокая детализация + объём)
-                // Этап 1: Каждый элемент отдельным штрихом
-                addStep(0, "Верхний ободок горшка", seg { moveTo(114f, 244f); lineTo(206f, 244f); lineTo(203f, 254f); lineTo(117f, 254f); close() })
-                addStep(0, "Левая стенка горшка", seg { moveTo(120f, 254f); cubicTo(122f, 272f, 126f, 286f, 130f, 298f) })
-                addStep(0, "Дно и правая стенка горшка", seg { moveTo(130f, 298f); lineTo(190f, 298f); cubicTo(194f, 286f, 198f, 272f, 200f, 254f) })
-                addStep(0, "Изогнутый стебель", seg { moveTo(160f, 244f); cubicTo(146f, 200f, 174f, 160f, 160f, 124f) })
-                addStep(0, "Левый объёмный лист", seg { moveTo(156f, 242f); cubicTo(110f, 248f, 76f, 218f, 94f, 194f); cubicTo(118f, 202f, 144f, 222f, 156f, 242f) })
-                addStep(0, "Правый объёмный лист", seg { moveTo(163f, 242f); cubicTo(210f, 248f, 244f, 218f, 226f, 194f); cubicTo(202f, 202f, 176f, 222f, 163f, 242f) })
-                addStep(0, "Верхний лепесток (чашелистик)", seg { moveTo(160f, 96f); cubicTo(132f, 52f, 142f, 26f, 160f, 22f); cubicTo(178f, 26f, 188f, 52f, 160f, 96f) })
-                addStep(0, "Левый широкий лепесток", seg { moveTo(146f, 108f); cubicTo(92f, 68f, 66f, 98f, 88f, 132f); cubicTo(112f, 144f, 136f, 126f, 146f, 108f) })
-                addStep(0, "Правый широкий лепесток", seg { moveTo(174f, 108f); cubicTo(228f, 68f, 254f, 98f, 232f, 132f); cubicTo(208f, 144f, 184f, 126f, 174f, 108f) })
-                addStep(0, "Нижний левый лепесток", seg { moveTo(150f, 124f); cubicTo(108f, 142f, 104f, 186f, 134f, 184f); cubicTo(152f, 172f, 156f, 146f, 150f, 124f) })
-                addStep(0, "Нижний правый лепесток", seg { moveTo(170f, 124f); cubicTo(212f, 142f, 216f, 186f, 186f, 184f); cubicTo(168f, 172f, 164f, 146f, 170f, 124f) })
-                addStep(0, "Центральная губа орхидеи", seg { moveTo(160f, 106f); cubicTo(138f, 120f, 140f, 156f, 160f, 162f); cubicTo(180f, 156f, 182f, 120f, 160f, 106f) })
+            0 -> { // Орхидея (многослойная, с рельефным горшком и объёмом)
+                addStep(0, "Рельефный ободок горшка", seg {
+                    moveTo(112f, 242f); lineTo(208f, 242f); lineTo(205f, 253f); lineTo(115f, 253f); close()
+                    moveTo(116f, 253f); lineTo(204f, 253f); lineTo(201f, 259f); lineTo(119f, 259f); close()
+                })
+                addStep(0, "Корпус и донце горшка", seg {
+                    moveTo(120f, 259f); cubicTo(121f, 276f, 125f, 288f, 129f, 298f)
+                    lineTo(191f, 298f); cubicTo(195f, 288f, 199f, 276f, 200f, 259f)
+                    moveTo(132f, 298f); lineTo(135f, 303f); lineTo(185f, 303f); lineTo(188f, 298f)
+                })
+                addStep(0, "Изогнутый стебель с узлами", seg {
+                    moveTo(158f, 242f); cubicTo(144f, 200f, 172f, 162f, 158f, 124f)
+                    moveTo(162f, 242f); cubicTo(148f, 200f, 176f, 162f, 162f, 124f)
+                })
+                addStep(0, "Объёмные листья с отворотом", seg {
+                    moveTo(156f, 240f); cubicTo(106f, 248f, 72f, 216f, 92f, 190f); cubicTo(118f, 198f, 144f, 220f, 156f, 240f)
+                    moveTo(92f, 190f); cubicTo(82f, 206f, 92f, 226f, 114f, 232f)
+                    moveTo(164f, 240f); cubicTo(214f, 248f, 248f, 216f, 228f, 190f); cubicTo(202f, 198f, 176f, 220f, 164f, 240f)
+                    moveTo(228f, 190f); cubicTo(238f, 206f, 228f, 226f, 206f, 232f)
+                })
+                addStep(0, "Верхний и боковые чашелистики", seg {
+                    moveTo(160f, 96f); cubicTo(130f, 50f, 140f, 22f, 160f, 18f); cubicTo(180f, 22f, 190f, 50f, 160f, 96f)
+                    moveTo(150f, 124f); cubicTo(106f, 144f, 100f, 188f, 134f, 186f); cubicTo(152f, 174f, 156f, 146f, 150f, 124f)
+                    moveTo(170f, 124f); cubicTo(214f, 144f, 220f, 188f, 186f, 186f); cubicTo(168f, 174f, 164f, 146f, 170f, 124f)
+                })
+                addStep(0, "Широкие лепестки и центральная губа", seg {
+                    moveTo(146f, 108f); cubicTo(88f, 64f, 62f, 98f, 86f, 134f); cubicTo(112f, 146f, 136f, 126f, 146f, 108f)
+                    moveTo(174f, 108f); cubicTo(232f, 64f, 258f, 98f, 234f, 134f); cubicTo(208f, 146f, 184f, 126f, 174f, 108f)
+                    moveTo(160f, 104f); cubicTo(136f, 118f, 138f, 158f, 160f, 164f); cubicTo(182f, 158f, 184f, 118f, 160f, 104f)
+                })
 
-                // Этап 2: Свободная заливка зон
-                addStep(1, "Закрасьте лепестки орхидеи", seg { addCircle(160f, 105f, 58f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
-                addStep(1, "Закрасьте листья и стебель", seg { addOval(92f, 196f, 228f, 244f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
-                addStep(1, "Закрасьте горшок", seg { addRect(122f, 254f, 198f, 296f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
+                addStep(1, "Закрасьте лепестки орхидеи", seg { addCircle(160f, 105f, 62f, Path.Direction.CW) }, isFill = true)
+                addStep(1, "Закрасьте листья и стебель", seg { addOval(88f, 192f, 232f, 244f, Path.Direction.CW) }, isFill = true)
+                addStep(1, "Закрасьте горшок", seg { addRect(120f, 253f, 200f, 298f, Path.Direction.CW) }, isFill = true)
 
-                // Этап 3: Объём, складки и тонкие прожилки
-                addStep(2, "Прожилки и объём верхнего лепестка", seg {
-                    moveTo(160f, 34f); lineTo(160f, 90f)
-                    moveTo(152f, 44f); quadTo(154f, 68f, 157f, 88f); moveTo(168f, 44f); quadTo(166f, 68f, 163f, 88f)
-                }, pressure = 0.15f..0.65f)
-                addStep(2, "Прожилки и тени боковых лепестков", seg {
-                    moveTo(96f, 108f); quadTo(118f, 106f, 140f, 110f); moveTo(102f, 120f); quadTo(122f, 118f, 142f, 114f)
-                    moveTo(224f, 108f); quadTo(202f, 106f, 180f, 110f); moveTo(218f, 120f); quadTo(198f, 118f, 178f, 114f)
-                }, pressure = 0.15f..0.65f)
-                addStep(2, "Объёмная штриховка листьев и горшка", seg {
-                    moveTo(102f, 206f); quadTo(126f, 220f, 150f, 238f); moveTo(218f, 206f); quadTo(194f, 220f, 170f, 238f)
-                    moveTo(182f, 260f); lineTo(176f, 292f); moveTo(189f, 260f); lineTo(183f, 292f)
-                }, pressure = 0.15f..0.65f)
+                addStep(2, "Тонкие прожилки лепестков", seg {
+                    moveTo(160f, 28f); lineTo(160f, 90f); moveTo(151f, 40f); quadTo(153f, 66f, 157f, 88f); moveTo(169f, 40f); quadTo(167f, 66f, 163f, 88f)
+                    moveTo(92f, 108f); quadTo(116f, 105f, 140f, 110f); moveTo(98f, 122f); quadTo(120f, 118f, 142f, 114f)
+                    moveTo(228f, 108f); quadTo(204f, 105f, 180f, 110f); moveTo(222f, 122f); quadTo(200f, 118f, 178f, 114f)
+                    moveTo(153f, 122f); quadTo(150f, 140f, 156f, 156f); moveTo(167f, 122f); quadTo(170f, 140f, 164f, 156f)
+                })
+                addStep(2, "Объёмная светотень листьев и горшка", seg {
+                    moveTo(98f, 204f); quadTo(124f, 220f, 150f, 238f); moveTo(106f, 218f); quadTo(128f, 228f, 146f, 240f)
+                    moveTo(222f, 204f); quadTo(196f, 220f, 170f, 238f); moveTo(214f, 218f); quadTo(192f, 228f, 174f, 240f)
+                    moveTo(182f, 263f); lineTo(176f, 294f); moveTo(188f, 263f); lineTo(182f, 294f); moveTo(193f, 263f); lineTo(187f, 294f)
+                })
             }
-            1 -> { // Ромашка (пышная + объём)
-                addStep(0, "Ободок и горшок", seg { moveTo(118f, 248f); lineTo(202f, 248f); lineTo(192f, 298f); lineTo(128f, 298f); close() })
-                addStep(0, "Стебель с изгибом", seg { moveTo(160f, 136f); cubicTo(155f, 180f, 165f, 215f, 158f, 248f) })
-                addStep(0, "Выпуклая сердцевина", seg { addCircle(160f, 112f, 24f, Path.Direction.CW) })
-                addStep(0, "Верхний веер лепестков", seg {
-                    for (i in listOf(-2, -1, 0, 1, 2)) {
+            1 -> { // Ромашка (двойной ряд лепестков + выпуклая середина + объём)
+                addStep(0, "Двойной ободок и горшок", seg {
+                    moveTo(116f, 246f); lineTo(204f, 246f); lineTo(201f, 256f); lineTo(119f, 256f); close()
+                    moveTo(120f, 256f); lineTo(128f, 298f); lineTo(192f, 298f); lineTo(200f, 256f)
+                })
+                addStep(0, "Двойной стебель с изгибом", seg {
+                    moveTo(158f, 136f); cubicTo(153f, 180f, 163f, 215f, 156f, 246f)
+                    moveTo(162f, 136f); cubicTo(157f, 180f, 167f, 215f, 160f, 246f)
+                })
+                addStep(0, "Выпуклая сердцевина", seg {
+                    addCircle(160f, 112f, 25f, Path.Direction.CW)
+                    addCircle(160f, 112f, 19f, Path.Direction.CW)
+                })
+                addStep(0, "Передний веер лепестков", seg {
+                    for (i in 0 until 12) {
                         val m = Matrix(); m.postRotate(i * 30f, 160f, 112f)
-                        val p = seg { moveTo(153f, 88f); cubicTo(146f, 46f, 152f, 26f, 160f, 26f); cubicTo(168f, 26f, 174f, 46f, 167f, 88f) }
+                        val p = seg { moveTo(153f, 87f); cubicTo(146f, 44f, 152f, 24f, 160f, 24f); cubicTo(168f, 24f, 174f, 44f, 167f, 87f) }
                         p.transform(m); addPath(p)
                     }
                 })
-                addStep(0, "Нижний веер лепестков", seg {
-                    for (i in listOf(4, 5, 6, 7, 8)) {
-                        val m = Matrix(); m.postRotate(i * 30f, 160f, 112f)
-                        val p = seg { moveTo(153f, 88f); cubicTo(146f, 46f, 152f, 26f, 160f, 26f); cubicTo(168f, 26f, 174f, 46f, 167f, 88f) }
+                addStep(0, "Задний слой лепестков и резные листья", seg {
+                    for (i in 0 until 12) {
+                        val m = Matrix(); m.postRotate(i * 30f + 15f, 160f, 112f)
+                        val p = seg { moveTo(155f, 87f); cubicTo(150f, 52f, 154f, 32f, 160f, 32f); cubicTo(166f, 32f, 170f, 52f, 165f, 87f) }
                         p.transform(m); addPath(p)
                     }
-                })
-                addStep(0, "Резные листья", seg {
-                    moveTo(159f, 202f); cubicTo(120f, 182f, 90f, 192f, 84f, 212f); cubicTo(110f, 224f, 138f, 216f, 159f, 202f)
-                    moveTo(160f, 222f); cubicTo(198f, 202f, 228f, 212f, 234f, 230f); cubicTo(208f, 240f, 182f, 234f, 160f, 222f)
+                    moveTo(157f, 200f); cubicTo(118f, 178f, 86f, 190f, 80f, 212f); cubicTo(108f, 226f, 136f, 216f, 157f, 200f)
+                    moveTo(162f, 220f); cubicTo(202f, 198f, 234f, 210f, 240f, 232f); cubicTo(212f, 244f, 184f, 234f, 162f, 220f)
                 })
 
-                addStep(1, "Закрасьте сердцевину и лепестки", seg { addCircle(160f, 112f, 68f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
-                addStep(1, "Закрасьте листья и горшок", seg { addRect(95f, 195f, 225f, 295f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
+                addStep(1, "Закрасьте цветок", seg { addCircle(160f, 112f, 70f, Path.Direction.CW) }, isFill = true)
+                addStep(1, "Закрасьте листья и горшок", seg { addRect(92f, 192f, 228f, 296f, Path.Direction.CW) }, isFill = true)
 
-                addStep(2, "Объём сердцевины и тени", seg {
-                    addArc(RectF(142f, 94f, 178f, 130f), 20f, 150f)
-                    moveTo(152f, 106f); lineTo(154f, 108f); moveTo(165f, 116f); lineTo(167f, 118f); moveTo(158f, 122f); lineTo(160f, 124f)
-                    moveTo(96f, 208f); lineTo(152f, 204f); moveTo(222f, 226f); lineTo(166f, 222f)
-                    moveTo(184f, 255f); lineTo(178f, 292f)
-                }, pressure = 0.15f..0.65f)
-            }
-            2 -> { // Роза (многослойная + объём)
-                addStep(0, "Горшок с ободком", seg { moveTo(116f, 248f); lineTo(204f, 248f); lineTo(192f, 298f); lineTo(128f, 298f); close() })
-                addStep(0, "Внешняя чаша бутона", seg { moveTo(160f, 156f); cubicTo(94f, 152f, 88f, 76f, 132f, 50f); cubicTo(150f, 38f, 175f, 38f, 192f, 52f); cubicTo(232f, 82f, 224f, 152f, 160f, 156f) })
-                addStep(0, "Заворот боковых лепестков", seg { moveTo(106f, 94f); cubicTo(118f, 134f, 202f, 134f, 214f, 94f) })
-                addStep(0, "Центральная спираль розы", seg { moveTo(136f, 72f); cubicTo(145f, 52f, 180f, 52f, 184f, 74f); cubicTo(186f, 94f, 142f, 98f, 144f, 78f); cubicTo(146f, 68f, 168f, 66f, 168f, 78f) })
-                addStep(0, "Чашелистики и стебель", seg {
-                    moveTo(145f, 155f); lineTo(124f, 174f); lineTo(152f, 162f); moveTo(175f, 155f); lineTo(196f, 174f); lineTo(168f, 162f)
-                    moveTo(160f, 158f); lineTo(160f, 248f)
-                })
-                addStep(0, "Листья розы", seg {
-                    moveTo(160f, 198f); cubicTo(122f, 174f, 84f, 186f, 78f, 212f); cubicTo(108f, 226f, 140f, 216f, 160f, 198f)
-                    moveTo(160f, 214f); cubicTo(198f, 190f, 236f, 202f, 242f, 226f); cubicTo(212f, 240f, 180f, 230f, 160f, 214f)
-                })
-
-                addStep(1, "Закрасьте бутон розы", seg { addOval(102f, 44f, 218f, 152f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
-                addStep(1, "Закрасьте листья и горшок", seg { addRect(90f, 188f, 230f, 295f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
-
-                addStep(2, "Светотень лепестков, шипы и прожилки", seg {
-                    moveTo(124f, 128f); cubicTo(145f, 146f, 175f, 146f, 196f, 128f)
-                    moveTo(160f, 180f); lineTo(149f, 175f); lineTo(160f, 187f); moveTo(160f, 232f); lineTo(171f, 227f); lineTo(160f, 239f)
-                    moveTo(92f, 208f); lineTo(152f, 200f); moveTo(228f, 222f); lineTo(168f, 215f)
-                }, pressure = 0.15f..0.65f)
-            }
-            3 -> { // Гортензия (пышная + объём)
-                addStep(0, "Горшок гортензии", seg { moveTo(118f, 250f); lineTo(202f, 250f); lineTo(192f, 298f); lineTo(128f, 298f); close() })
-                addStep(0, "Верхний ряд цветков", seg {
-                    for (pt in listOf(floatArrayOf(160f, 66f), floatArrayOf(116f, 88f), floatArrayOf(204f, 88f))) {
-                        for (k in 0 until 4) {
-                            val m = Matrix(); m.postRotate(k * 90f, pt[0], pt[1])
-                            val p4 = seg { moveTo(pt[0], pt[1] - 4f); cubicTo(pt[0] - 14f, pt[1] - 18f, pt[0] - 10f, pt[1] - 30f, pt[0], pt[1] - 30f); cubicTo(pt[0] + 10f, pt[1] - 30f, pt[0] + 14f, pt[1] - 18f, pt[0], pt[1] - 4f) }
-                            p4.transform(m); addPath(p4)
-                        }
+                addStep(2, "Зернистость сердцевины, прожилки и тени", seg {
+                    for (i in 0 until 12) {
+                        val m = Matrix(); m.postRotate(i * 30f, 160f, 112f)
+                        val v = seg { moveTo(160f, 38f); lineTo(160f, 82f) }
+                        v.transform(m); addPath(v)
                     }
+                    addArc(RectF(144f, 96f, 176f, 128f), 15f, 160f)
+                    moveTo(92f, 208f); lineTo(152f, 202f); moveTo(228f, 228f); lineTo(166f, 222f)
+                    moveTo(184f, 260f); lineTo(178f, 294f); moveTo(190f, 260f); lineTo(184f, 294f)
                 })
-                addStep(0, "Нижний ряд цветков", seg {
-                    for (pt in listOf(floatArrayOf(104f, 134f), floatArrayOf(160f, 126f), floatArrayOf(216f, 134f), floatArrayOf(132f, 168f), floatArrayOf(188f, 168f))) {
+            }
+            2 -> { // Роза (глубокий многослойный бутон + чашелистики + объём)
+                addStep(0, "Рельефный горшок", seg {
+                    moveTo(116f, 246f); lineTo(204f, 246f); lineTo(201f, 256f); lineTo(119f, 256f); close()
+                    moveTo(120f, 256f); lineTo(128f, 298f); lineTo(192f, 298f); lineTo(200f, 256f)
+                })
+                addStep(0, "Внешняя чаша и отвороты лепестков", seg {
+                    moveTo(160f, 158f); cubicTo(90f, 154f, 84f, 74f, 130f, 46f); cubicTo(150f, 34f, 175f, 34f, 194f, 48f); cubicTo(236f, 80f, 228f, 154f, 160f, 158f)
+                    moveTo(100f, 92f); cubicTo(86f, 86f, 86f, 112f, 108f, 122f)
+                    moveTo(220f, 92f); cubicTo(234f, 86f, 234f, 112f, 212f, 122f)
+                })
+                addStep(0, "Внутренние слои и спираль розы", seg {
+                    moveTo(108f, 92f); cubicTo(120f, 134f, 200f, 134f, 212f, 92f)
+                    moveTo(122f, 78f); cubicTo(132f, 112f, 188f, 112f, 198f, 78f)
+                    moveTo(136f, 68f); cubicTo(145f, 48f, 180f, 48f, 184f, 70f); cubicTo(186f, 90f, 142f, 94f, 144f, 74f); cubicTo(146f, 64f, 168f, 62f, 168f, 74f)
+                })
+                addStep(0, "Чашелистики, стебель и зубчатые листья", seg {
+                    moveTo(145f, 157f); lineTo(118f, 176f); lineTo(152f, 164f); moveTo(175f, 157f); lineTo(202f, 176f); lineTo(168f, 164f)
+                    moveTo(158f, 158f); lineTo(158f, 246f); moveTo(162f, 158f); lineTo(162f, 246f)
+                    moveTo(158f, 196f); cubicTo(120f, 172f, 80f, 184f, 74f, 212f); cubicTo(106f, 228f, 138f, 216f, 158f, 196f)
+                    moveTo(162f, 212f); cubicTo(200f, 188f, 240f, 200f, 246f, 228f); cubicTo(214f, 244f, 182f, 232f, 162f, 212f)
+                })
+
+                addStep(1, "Закрасьте бутон розы", seg { addOval(98f, 42f, 222f, 154f, Path.Direction.CW) }, isFill = true)
+                addStep(1, "Закрасьте листья и горшок", seg { addRect(88f, 186f, 232f, 296f, Path.Direction.CW) }, isFill = true)
+
+                addStep(2, "Светотеневая штриховка лепестков, шипы и прожилки", seg {
+                    moveTo(122f, 130f); cubicTo(144f, 148f, 176f, 148f, 198f, 130f)
+                    moveTo(132f, 138f); cubicTo(148f, 152f, 172f, 152f, 188f, 138f)
+                    moveTo(158f, 180f); lineTo(147f, 175f); lineTo(158f, 187f); moveTo(162f, 230f); lineTo(173f, 225f); lineTo(162f, 237f)
+                    moveTo(88f, 208f); lineTo(152f, 199f); moveTo(110f, 204f); lineTo(120f, 192f); moveTo(128f, 202f); lineTo(138f, 190f)
+                    moveTo(232f, 224f); lineTo(168f, 214f); moveTo(210f, 220f); lineTo(200f, 208f); moveTo(192f, 218f); lineTo(182f, 206f)
+                    moveTo(184f, 260f); lineTo(178f, 294f); moveTo(190f, 260f); lineTo(184f, 294f)
+                })
+            }
+            3 -> { // Гортензия (многоцветковая шапка + рельефные листья)
+                addStep(0, "Горшок с ободком", seg {
+                    moveTo(116f, 248f); lineTo(204f, 248f); lineTo(201f, 258f); lineTo(119f, 258f); close()
+                    moveTo(120f, 258f); lineTo(128f, 298f); lineTo(192f, 298f); lineTo(200f, 258f)
+                })
+                addStep(0, "Пышная шапка соцветий", seg {
+                    val centers = listOf(
+                        floatArrayOf(160f, 58f), floatArrayOf(116f, 78f), floatArrayOf(204f, 78f),
+                        floatArrayOf(96f, 122f), floatArrayOf(142f, 110f), floatArrayOf(182f, 112f), floatArrayOf(224f, 122f),
+                        floatArrayOf(114f, 162f), floatArrayOf(160f, 156f), floatArrayOf(206f, 162f)
+                    )
+                    for (pt in centers) {
                         for (k in 0 until 4) {
-                            val m = Matrix(); m.postRotate(k * 90f, pt[0], pt[1])
-                            val p4 = seg { moveTo(pt[0], pt[1] - 4f); cubicTo(pt[0] - 14f, pt[1] - 18f, pt[0] - 10f, pt[1] - 30f, pt[0], pt[1] - 30f); cubicTo(pt[0] + 10f, pt[1] - 30f, pt[0] + 14f, pt[1] - 18f, pt[0], pt[1] - 4f) }
+                            val m = Matrix(); m.postRotate(k * 90f + 15f, pt[0], pt[1])
+                            val p4 = seg { moveTo(pt[0], pt[1] - 4f); cubicTo(pt[0] - 13f, pt[1] - 17f, pt[0] - 9f, pt[1] - 28f, pt[0], pt[1] - 28f); cubicTo(pt[0] + 9f, pt[1] - 28f, pt[0] + 13f, pt[1] - 17f, pt[0], pt[1] - 4f) }
                             p4.transform(m); addPath(p4)
                         }
                     }
                 })
                 addStep(0, "Стебель и объёмные листья", seg {
-                    moveTo(160f, 198f); lineTo(160f, 250f)
-                    moveTo(160f, 222f); cubicTo(118f, 196f, 82f, 208f, 78f, 236f); cubicTo(108f, 250f, 140f, 240f, 160f, 222f)
-                    moveTo(160f, 222f); cubicTo(202f, 196f, 238f, 208f, 242f, 236f); cubicTo(212f, 250f, 180f, 240f, 160f, 222f)
+                    moveTo(158f, 192f); lineTo(158f, 248f); moveTo(162f, 192f); lineTo(162f, 248f)
+                    moveTo(158f, 220f); cubicTo(116f, 194f, 78f, 206f, 74f, 236f); cubicTo(106f, 252f, 138f, 240f, 158f, 220f)
+                    moveTo(162f, 220f); cubicTo(204f, 194f, 242f, 206f, 246f, 236f); cubicTo(214f, 252f, 182f, 240f, 162f, 220f)
                 })
 
-                addStep(1, "Закрасьте шапку гортензии", seg { addCircle(160f, 120f, 76f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
-                addStep(1, "Закрасьте листья и горшок", seg { addRect(88f, 206f, 232f, 295f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
+                addStep(1, "Закрасьте соцветие гортензии", seg { addCircle(160f, 118f, 80f, Path.Direction.CW) }, isFill = true)
+                addStep(1, "Закрасьте листья и горшок", seg { addRect(86f, 204f, 234f, 296f, Path.Direction.CW) }, isFill = true)
 
-                addStep(2, "Тычинки, тени соцветия и прожилки", seg {
-                    addCircle(160f, 66f, 3f, Path.Direction.CW); addCircle(160f, 126f, 3f, Path.Direction.CW)
-                    addArc(RectF(92f, 54f, 228f, 188f), 25f, 130f)
-                    moveTo(92f, 232f); lineTo(152f, 223f); moveTo(228f, 232f); lineTo(168f, 223f)
-                }, pressure = 0.15f..0.65f)
+                addStep(2, "Тычинки, тени шапки и прожилки", seg {
+                    for (pt in listOf(floatArrayOf(160f, 58f), floatArrayOf(116f, 78f), floatArrayOf(204f, 78f), floatArrayOf(142f, 110f), floatArrayOf(182f, 112f), floatArrayOf(160f, 156f))) {
+                        addCircle(pt[0], pt[1], 2.5f, Path.Direction.CW)
+                    }
+                    addArc(RectF(88f, 48f, 232f, 188f), 20f, 140f)
+                    moveTo(88f, 232f); lineTo(152f, 222f); moveTo(112f, 228f); lineTo(124f, 212f); moveTo(132f, 225f); lineTo(142f, 210f)
+                    moveTo(232f, 232f); lineTo(168f, 222f); moveTo(208f, 228f); lineTo(196f, 212f); moveTo(188f, 225f); lineTo(178f, 210f)
+                    moveTo(184f, 262f); lineTo(178f, 294f)
+                })
             }
-            4 -> { // Тюльпан (объёмный + детали)
-                addStep(0, "Горшок тюльпана", seg { moveTo(118f, 250f); lineTo(202f, 250f); lineTo(192f, 298f); lineTo(128f, 298f); close() })
-                addStep(0, "Левый лепесток бутона", seg { moveTo(160f, 148f); cubicTo(108f, 144f, 106f, 70f, 132f, 36f); cubicTo(146f, 58f, 154f, 78f, 156f, 105f) })
-                addStep(0, "Правый лепесток бутона", seg { moveTo(160f, 148f); cubicTo(212f, 144f, 214f, 70f, 188f, 36f); cubicTo(174f, 58f, 166f, 78f, 164f, 105f) })
-                addStep(0, "Центральный лепесток", seg { moveTo(136f, 82f); cubicTo(145f, 44f, 155f, 30f, 160f, 30f); cubicTo(165f, 30f, 175f, 44f, 184f, 82f) })
-                addStep(0, "Стебель и длинные листья", seg {
-                    moveTo(160f, 148f); lineTo(160f, 250f)
-                    moveTo(156f, 248f); cubicTo(104f, 226f, 86f, 174f, 110f, 138f); cubicTo(132f, 170f, 146f, 210f, 156f, 248f)
-                    moveTo(164f, 248f); cubicTo(216f, 226f, 232f, 178f, 210f, 148f); cubicTo(188f, 178f, 174f, 214f, 164f, 248f)
+            4 -> { // Тюльпан (объёмный бутон с перекрытием лепестков + рельеф)
+                addStep(0, "Горшок с двойным ободком", seg {
+                    moveTo(116f, 248f); lineTo(204f, 248f); lineTo(201f, 258f); lineTo(119f, 258f); close()
+                    moveTo(120f, 258f); lineTo(128f, 298f); lineTo(192f, 298f); lineTo(200f, 258f)
+                })
+                addStep(0, "Объёмный бутон из 5 лепестков", seg {
+                    moveTo(160f, 150f); cubicTo(104f, 146f, 102f, 68f, 130f, 34f); cubicTo(146f, 58f, 154f, 78f, 156f, 106f)
+                    moveTo(160f, 150f); cubicTo(216f, 146f, 218f, 68f, 190f, 34f); cubicTo(174f, 58f, 166f, 78f, 164f, 106f)
+                    moveTo(134f, 84f); cubicTo(144f, 42f, 154f, 26f, 160f, 26f); cubicTo(166f, 26f, 176f, 42f, 186f, 84f)
+                    moveTo(122f, 56f); cubicTo(114f, 46f, 118f, 34f, 128f, 38f)
+                    moveTo(198f, 56f); cubicTo(206f, 46f, 202f, 34f, 192f, 38f)
+                })
+                addStep(0, "Стебель и длинные изогнутые листья", seg {
+                    moveTo(157f, 150f); lineTo(157f, 248f); moveTo(163f, 150f); lineTo(163f, 248f)
+                    moveTo(156f, 246f); cubicTo(100f, 224f, 82f, 170f, 108f, 134f); cubicTo(132f, 168f, 146f, 210f, 156f, 246f)
+                    moveTo(164f, 246f); cubicTo(220f, 224f, 236f, 174f, 212f, 144f); cubicTo(188f, 176f, 174f, 214f, 164f, 246f)
                 })
 
-                addStep(1, "Закрасьте бутон тюльпана", seg { addOval(114f, 36f, 206f, 146f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
-                addStep(1, "Закрасьте листья и горшок", seg { addRect(102f, 155f, 218f, 295f, Path.Direction.CW) }, isFill = true, pressure = 0.45f..1.0f)
+                addStep(1, "Закрасьте бутон тюльпана", seg { addOval(110f, 34f, 210f, 148f, Path.Direction.CW) }, isFill = true)
+                addStep(1, "Закрасьте листья и горшок", seg { addRect(98f, 152f, 222f, 296f, Path.Direction.CW) }, isFill = true)
 
-                addStep(2, "Объёмные ребра бутона и прожилки", seg {
-                    moveTo(160f, 42f); lineTo(160f, 140f)
-                    moveTo(134f, 58f); quadTo(136f, 102f, 150f, 142f); moveTo(186f, 58f); quadTo(184f, 102f, 170f, 142f)
-                    moveTo(114f, 158f); lineTo(152f, 242f); moveTo(206f, 166f); lineTo(168f, 242f)
-                }, pressure = 0.15f..0.65f)
+                addStep(2, "Рёбра лепестков, светотень и прожилки", seg {
+                    moveTo(160f, 38f); lineTo(160f, 142f)
+                    moveTo(132f, 56f); quadTo(134f, 102f, 150f, 144f); moveTo(188f, 56f); quadTo(186f, 102f, 170f, 144f)
+                    moveTo(112f, 154f); lineTo(152f, 242f); moveTo(104f, 168f); lineTo(144f, 238f)
+                    moveTo(208f, 162f); lineTo(168f, 242f); moveTo(216f, 176f); lineTo(176f, 238f)
+                    moveTo(184f, 262f); lineTo(178f, 294f); moveTo(190f, 262f); lineTo(184f, 294f)
+                })
             }
             else -> {
                 val simple = buildSimpleTemplate(index)
                 addStep(0, "Основной контур", simple.first)
-                addStep(1, "Закрасьте рисунок внутри", simple.second, isFill = true, pressure = 0.45f..1.0f)
-                addStep(2, "Объём и внутренние детали", simple.third, pressure = 0.15f..0.65f)
+                addStep(1, "Закрасьте рисунок внутри", simple.second, isFill = true)
+                addStep(2, "Объём и внутренние детали", simple.third)
             }
         }
         return TemplatePaths(out, fill, det, steps)
