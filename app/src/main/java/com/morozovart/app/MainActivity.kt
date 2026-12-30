@@ -63,7 +63,7 @@ private data class LessonState(
 )
 
 private object ProgressStore {
-    private fun file(c: Context, key: String) = File(c.filesDir, "$key.json")
+    private fun file(c: Context, key: String) = File(c.filesDir, "$key-v2.json")
 
     fun exists(c: Context, key: String) = file(c, key).exists()
 
@@ -234,7 +234,7 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
     var status by remember { mutableStateOf(hintFor(saved?.stage ?: 0)) }
 
     var showMask by remember { mutableStateOf(true) }
-    var size by remember { mutableFloatStateOf(8f) }
+    var size by remember { mutableFloatStateOf(24f) }
     var color by remember { mutableIntStateOf(palette[0]) }
     var brush by remember { mutableStateOf(BrushStyle.LINER) }
     var view by remember { mutableStateOf<DrawingView?>(null) }
@@ -271,6 +271,8 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
     }
 
     val total = allSteps.size
+    val current = allSteps.filter { it.stage == stage }.getOrNull(step)
+    val given = current?.color?.takeIf { it != 0 }
     val done = allSteps.count { it.stage < stage } + step
     val number = minOf(done + 1, total)
 
@@ -308,16 +310,16 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
             ToolButton(Icons.AutoMirrored.Filled.Redo, "Вернуть") { view?.redoStroke() }
 
             Surface(
-                onClick = { colors = true },
+                onClick = { if (given == null) colors = true else status = "Цвет для этого шага выбран игрой" },
                 shape = CircleShape,
-                color = Color(color),
+                color = Color(given ?: color),
                 border = BorderStroke(3.dp, Color(0xFFB9B9C2)),
                 modifier = Modifier.size(42.dp)
             ) {}
 
             Box(Modifier.size(46.dp, 160.dp), contentAlignment = Alignment.TopCenter) {
                 Slider(
-                    value = size, onValueChange = { size = it }, valueRange = 2f..30f,
+                    value = size, onValueChange = { size = it }, valueRange = 4f..90f,
                     modifier = Modifier.vertical().width(160.dp).height(46.dp)
                 )
             }
@@ -344,7 +346,15 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Text("$number/$total", fontWeight = FontWeight.Bold)
             }
-            Text(status, style = MaterialTheme.typography.labelSmall, color = Dark)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(current?.title ?: "Этап завершён!", fontWeight = FontWeight.Bold, color = Dark)
+                    Text(status, style = MaterialTheme.typography.labelSmall, color = Dark)
+                }
+                if (current == null && stage < 2) {
+                    Button(onClick = { openStage(stage + 1); save() }) { Text("Следующий этап →") }
+                }
+            }
 
             Box(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp).clipToBounds()) {
                 AndroidView(
@@ -365,7 +375,6 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
                                 // этап закончен: сразу переходим к следующему
                                 if (verdict.accepted && verdict.stagePercent >= 100 && stage < 2) {
                                     unlocked = maxOf(unlocked, stage + 1)
-                                    openStage(stage + 1)
                                 }
                             }
                             v.onStepUndone = { verdict, previous ->
