@@ -5,6 +5,11 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush as Gradient
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -48,10 +53,11 @@ private val Dark = Color(0xFF20352F)
 private val Back = Color(0xFFF7F8F6)
 
 private val palette = listOf(
-    0xFF263238, 0xFF111111, 0xFF777777, 0xFFFFFFFF, 0xFFE45757, 0xFF9E334B, 0xFFF29E4C, 0xFFF4B49A,
-    0xFFE6C84F, 0xFF9DBB50, 0xFF4F9D69, 0xFF42A5A0, 0xFF75B9E7, 0xFF477BD1, 0xFF8967B2, 0xFFE58AB2,
-    0xFF936B4F, 0xFFD49A42, 0xFFC85A3B, 0xFFFF6F61, 0xFFD48C9C, 0xFF6B355A, 0xFFB39DDB, 0xFF3949AB,
-    0xFF4FC3F7, 0xFF80CBC4, 0xFF1B8A5A, 0xFF7C8B3A, 0xFFE6CFA8, 0xFFFFCA28, 0xFF5D4037, 0xFF546E7A
+    0xFF2B2D42, 0xFF111111, 0xFF8D99AE, 0xFFFFFFFF, 0xFFFF4D5E, 0xFFC9184A, 0xFFFF8C32, 0xFFFFB5A0,
+    0xFFFFD60A, 0xFFA7E22E, 0xFF2DC66B, 0xFF12C2B9, 0xFF5BC8FF, 0xFF3A7BFF, 0xFF8B5CF6, 0xFFFF77B7,
+    0xFFA97155, 0xFFF5A623, 0xFFE8602C, 0xFFFF6F61, 0xFFF28FAD, 0xFF7B2D8E, 0xFFC4A7FF, 0xFF4051D3,
+    0xFF38BDF8, 0xFF6EE7CF, 0xFF059669, 0xFF84A930, 0xFFFFDDA8, 0xFFFFC42E, 0xFF6D4C41, 0xFF64748B,
+    0xFFFF3D71, 0xFFB5179E, 0xFF4D7CFF, 0xFF22C07A, 0xFFA66CFF, 0xFFFF7A30, 0xFF00E5FF
 ).map { it.toInt() }
 
 // ---------- Сохранение прогресса ----------
@@ -63,7 +69,7 @@ private data class LessonState(
 )
 
 private object ProgressStore {
-    private fun file(c: Context, key: String) = File(c.filesDir, "$key-v2.json")
+    private fun file(c: Context, key: String) = File(c.filesDir, "$key-v3.json")
 
     fun exists(c: Context, key: String) = file(c, key).exists()
 
@@ -136,52 +142,89 @@ private fun MorozovArtApp() {
     }
 }
 
+private val cardColors = listOf(0xFFFFD6E8, 0xFFFFE9A8, 0xFFC9F2DC, 0xFFCDE4FF, 0xFFE6D5FF, 0xFFFFD9C2)
+    .map { Color(it) }
+
 @Composable
 private fun Gallery(mode: PracticeMode, onMode: (PracticeMode) -> Unit, onOpen: (Int) -> Unit) {
     val context = LocalContext.current
     val titles = TemplateArtRenderer.getTitles(mode)
+    val sky = Gradient.verticalGradient(listOf(Color(0xFFFFF0F6), Color(0xFFFFF7DB), Color(0xFFE3F8FF)))
 
-    Column(Modifier.fillMaxSize().background(Back).safeDrawingPadding().padding(16.dp)) {
-        Text("MorozovArt", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Dark)
-        Text(
-            if (mode == PracticeMode.LESSONS) "Пошаговые уроки рисования цветов"
-            else "Тренажёры: постановка руки, штриховка и нажим",
-            style = MaterialTheme.typography.bodyMedium, color = Green
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PracticeMode.entries.forEach {
-                FilterChip(
-                    selected = mode == it, onClick = { onMode(it) },
-                    label = { Text(it.title) }, modifier = Modifier.weight(1f)
+    Box(Modifier.fillMaxSize().background(sky)) {
+        // цветы и пятна на фоне
+        Canvas(Modifier.fillMaxSize()) {
+            fun flower(x: Float, y: Float, r: Float, color: Color) {
+                val center = Offset(size.width * x, size.height * y)
+                for (i in 0 until 6) {
+                    val a = i * Math.PI / 3
+                    val petal = center + Offset((cos(a) * r).toFloat(), (sin(a) * r).toFloat())
+                    drawCircle(color.copy(alpha = 0.35f), r * 0.65f, petal)
+                }
+                drawCircle(Color(0xFFFFC42E), r * 0.45f, center)
+            }
+            flower(0.04f, 0.3f, 38.dp.toPx(), Color(0xFFFF6FB5))
+            flower(0.97f, 0.5f, 46.dp.toPx(), Color(0xFFA66CFF))
+            flower(0.1f, 0.92f, 52.dp.toPx(), Color(0xFF22C07A))
+            flower(0.88f, 0.96f, 34.dp.toPx(), Color(0xFFFF7A30))
+        }
+
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+            Column(
+                Modifier.fillMaxWidth().background(
+                    Gradient.linearGradient(listOf(Color(0xFFFF3D71), Color(0xFFFF7A30), Color(0xFFA66CFF))),
+                    RoundedCornerShape(24.dp)
+                ).padding(18.dp)
+            ) {
+                Text(
+                    "✿ MorozovArt", style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold, color = Color.White
+                )
+                Text(
+                    if (mode == PracticeMode.LESSONS) "Рисуем яркие цветы шаг за шагом"
+                    else "Разминаем руку: линии, штрихи и нажим",
+                    color = Color.White
                 )
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(155.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(titles.size) { i ->
-                val steps = TemplateArtRenderer.buildPaths(mode, i).steps.size
-                val started = ProgressStore.exists(context, "${mode.name}_$i")
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    modifier = Modifier.aspectRatio(0.92f).clickable { onOpen(i) }
-                ) {
-                    Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        AndroidView(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            factory = { TemplatePreviewView(it) },
-                            update = { it.practiceMode = mode; it.templateIndex = i; it.invalidate() }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PracticeMode.entries.forEach {
+                    FilterChip(
+                        selected = mode == it, onClick = { onMode(it) },
+                        label = { Text(it.title) }, modifier = Modifier.weight(1f),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color.White,
+                            selectedContainerColor = Color(0xFFFFC42E)
                         )
-                        Text(titles[i], style = MaterialTheme.typography.titleSmall, color = Dark)
-                        Text(
-                            if (started) "В процессе • $steps шагов" else "$steps шагов • 3 этапа",
-                            style = MaterialTheme.typography.labelSmall, color = Green
-                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(155.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(titles.size) { i ->
+                    val started = ProgressStore.exists(context, "${mode.name}_$i")
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = cardColors[i % cardColors.size]),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+                        modifier = Modifier.aspectRatio(0.9f).clickable { onOpen(i) }
+                    ) {
+                        Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            AndroidView(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                factory = { TemplatePreviewView(it) },
+                                update = { it.practiceMode = mode; it.templateIndex = i }
+                            )
+                            Text(titles[i], fontWeight = FontWeight.Bold, color = Dark)
+                            Text(
+                                if (started) "Продолжить • 20 шагов" else "20 шагов",
+                                style = MaterialTheme.typography.labelSmall, color = Dark
+                            )
+                        }
                     }
                 }
             }
@@ -238,6 +281,7 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
     var color by remember { mutableIntStateOf(palette[0]) }
     var brush by remember { mutableStateOf(BrushStyle.LINER) }
     var view by remember { mutableStateOf<DrawingView?>(null) }
+    var live by remember { mutableFloatStateOf(0f) }
 
     var menu by remember { mutableStateOf(false) }
     var brushes by remember { mutableStateOf(false) }
@@ -340,11 +384,12 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
         Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp)) {
             Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 LinearProgressIndicator(
-                    progress = { if (total == 0) 0f else done.toFloat() / total },
+                    progress = { if (total == 0) 0f else (done + live) / total },
                     modifier = Modifier.weight(1f).height(14.dp)
                 )
                 Spacer(Modifier.width(10.dp))
-                Text("$number/$total", fontWeight = FontWeight.Bold)
+                val percent = if (total == 0) 0 else ((done + live) / total * 100).toInt().coerceIn(0, 100)
+                Text("$percent% • $number/$total", fontWeight = FontWeight.Bold)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -384,6 +429,8 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
                                 progress = verdict.stagePercent
                             }
                             v.onStrokesChanged = { save() }
+                            v.onProgress = { live = it }
+                            v.emitProgress()
                         }
                     },
                     update = { v ->
@@ -423,8 +470,11 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
             confirmButton = { TextButton(onClick = { colors = false }) { Text("Закрыть") } },
             title = { Text("Палитра") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    palette.chunked(5).forEach { row ->
+                Column(
+                    Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    palette.chunked(6).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach {
                                 Surface(
