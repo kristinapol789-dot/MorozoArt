@@ -42,6 +42,7 @@ class DrawingView(context: Context) : View(context) {
 
     private val strokes = mutableListOf<DrawingStrokeSnapshot>()
     private val stepPoints = mutableListOf<Pair<PointF, Float>>()
+    private val undone = mutableListOf<DrawingStrokeSnapshot>()
     private val evaluator = StrokeProgressEvaluator()
     private var allSteps: List<GuidedStep>? = null
 
@@ -65,14 +66,22 @@ class DrawingView(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
     private val dots = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val guideLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66426B62
-        style = Paint.Style.STROKE
-        strokeWidth = 6f
+    // Клетчатая маска участка, который нужно нарисовать
+    private val checker = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
+        setPixel(0, 0, 0xFF5B7CF5.toInt()); setPixel(1, 1, 0xFF5B7CF5.toInt())
+        setPixel(1, 0, 0xFF9DB0FA.toInt()); setPixel(0, 1, 0xFF9DB0FA.toInt())
+    }
+    private val mask = Paint().apply {
+        isAntiAlias = true
+        alpha = 150
+        isFilterBitmap = false
+        strokeWidth = 9f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+        shader = BitmapShader(checker, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+            setLocalMatrix(Matrix().apply { setScale(5f, 5f) })
+        }
     }
-    private val guideFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1A426B62 }
 
     // ---------- Шаги урока ----------
 
@@ -150,10 +159,28 @@ class DrawingView(context: Context) : View(context) {
 
     fun undoLastStroke() {
         val removed = strokes.removeLastOrNull2() ?: return
-        if (removed.stage == guideStage && removed.step >= 0) {
+        undone.add(removed)
+        if (removed.stage >= 0) {
+            // возвращаемся к этапу и шагу отменённого штриха
+            guideStage = removed.stage
             activeStepIndexInStage = removed.step
             reloadStep()
             activeStep()?.let { onStepUndone?.invoke(evaluate(it), removed.step) }
+        }
+        invalidate()
+        onStrokesChanged?.invoke()
+    }
+
+    fun redoStroke() {
+        val stroke = undone.removeLastOrNull2() ?: return
+        strokes.add(stroke)
+        if (stroke.stage == guideStage && stroke.step == activeStepIndexInStage) {
+            reloadStep()
+            activeStep()?.let {
+                val verdict = evaluate(it)
+                if (verdict.accepted) activeStepIndexInStage += 1
+                onStepEvaluated?.invoke(verdict, activeStepIndexInStage)
+            }
         }
         invalidate()
         onStrokesChanged?.invoke()
@@ -165,6 +192,7 @@ class DrawingView(context: Context) : View(context) {
 
     fun clearStrokes() {
         strokes.clear()
+        undone.clear()
         stepPoints.clear()
         cancelStroke()
         invalidate()
@@ -188,10 +216,9 @@ class DrawingView(context: Context) : View(context) {
             canvas.save()
             canvas.translate((width - side) / 2f, (height - side) / 2f)
             canvas.scale(side / 320f, side / 320f)
-            TemplateArtRenderer.draw(canvas, practiceMode, template, guideStage)
             activeStep()?.let {
-                if (it.isFillZone) canvas.drawPath(it.path, guideFill)
-                canvas.drawPath(it.path, guideLine)
+                mask.style = if (it.isFillZone) Paint.Style.FILL else Paint.Style.STROKE
+                canvas.drawPath(it.path, mask)
             }
             canvas.restore()
         }
@@ -367,6 +394,7 @@ class DrawingView(context: Context) : View(context) {
             }
         }
 
+        undone.clear()
         strokes.add(DrawingStrokeSnapshot(Path(drawn), color, strokeSize, style, points.toList(), stage, step))
         cancelStroke()
 
