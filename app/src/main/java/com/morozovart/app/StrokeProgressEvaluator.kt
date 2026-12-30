@@ -4,9 +4,13 @@ import android.graphics.Path
 import android.graphics.PathMeasure
 import android.graphics.PointF
 import android.graphics.Region
-import kotlin.math.abs
-import kotlin.math.max
+import kotlin.math.hypot
 import kotlin.math.min
+
+data class StageEvaluationResult(
+    val percent: Int,
+    val remainingCanvasPoints: List<PointF>
+)
 
 class StrokeProgressEvaluator {
     private var cachedTemplateIndex = -1
@@ -22,15 +26,15 @@ class StrokeProgressEvaluator {
         if (cachedTemplateIndex == template && outlineTargets.isNotEmpty()) return
         cachedTemplateIndex = template
         val paths = TemplateArtRenderer.buildPaths(template)
-        outlineTargets = samplePathPoints(paths.outline, step = 10f)
-        detailTargets = samplePathPoints(paths.details, step = 10f)
+        outlineTargets = samplePathPoints(paths.outline, step = 12f)
+        detailTargets = samplePathPoints(paths.details, step = 12f)
 
         val region = Region()
         val clip = Region(0, 0, 320, 320)
         region.setPath(paths.fillArea, clip)
         val grid = mutableListOf<PointF>()
-        for (y in 20..300 step 14) {
-            for (x in 20..300 step 14) {
+        for (y in 24..296 step 18) {
+            for (x in 24..296 step 18) {
                 if (region.contains(x, y)) grid.add(PointF(x.toFloat(), y.toFloat()))
             }
         }
@@ -54,14 +58,14 @@ class StrokeProgressEvaluator {
         return list
     }
 
-    fun calculatePercent(
+    fun evaluate(
         viewWidth: Int,
         viewHeight: Int,
         template: Int,
         guideStage: Int,
         strokePointsWithRadius: List<Pair<PointF, Float>>
-    ): Int {
-        if (viewWidth <= 0 || viewHeight <= 0) return 0
+    ): StageEvaluationResult {
+        if (viewWidth <= 0 || viewHeight <= 0) return StageEvaluationResult(0, emptyList())
         ensureTargets(template)
 
         val targets = when (guideStage) {
@@ -69,29 +73,35 @@ class StrokeProgressEvaluator {
             1 -> fillTargets
             else -> detailTargets
         }
-        if (targets.isEmpty()) return 100
-        if (strokePointsWithRadius.isEmpty()) return 0
+        if (targets.isEmpty()) return StageEvaluationResult(100, emptyList())
 
         val side = min(viewWidth, viewHeight) * 0.88f
         val offsetX = (viewWidth - side) / 2f
         val offsetY = (viewHeight - side) / 2f
         val scale = side / 320f
 
+        val remaining = mutableListOf<PointF>()
         var hitCount = 0
+
         for (t in targets) {
             val tx = offsetX + t.x * scale
             val ty = offsetY + t.y * scale
             var hit = false
             for ((pt, rad) in strokePointsWithRadius) {
-                if (abs(pt.x - tx) <= rad && abs(pt.y - ty) <= rad) {
+                if (hypot(pt.x - tx, pt.y - ty) <= rad) {
                     hit = true
                     break
                 }
             }
-            if (hit) hitCount++
+            if (hit) {
+                hitCount++
+            } else {
+                remaining.add(PointF(tx, ty))
+            }
         }
 
         val rawRatio = hitCount.toFloat() / targets.size.toFloat()
-        return ((rawRatio / 0.86f) * 100f).toInt().coerceIn(0, 100)
+        val pct = ((rawRatio / 0.85f) * 100f).toInt().coerceIn(0, 100)
+        return StageEvaluationResult(pct, if (pct >= 100) emptyList() else remaining)
     }
 }
