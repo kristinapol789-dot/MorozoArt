@@ -54,27 +54,63 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun MorozovArtApp() {
-    var activeTemplate by remember { mutableStateOf<Int?>(null) }
-    val savedDrawings: SnapshotStateMap<Int, List<DrawingStrokeSnapshot>> = remember { mutableStateMapOf() }
+    var selectedMode by remember { mutableStateOf(PracticeMode.LESSONS) }
+    var activeItem by remember { mutableStateOf<Pair<PracticeMode, Int>?>(null) }
+    val savedDrawings: SnapshotStateMap<String, List<DrawingStrokeSnapshot>> = remember { mutableStateMapOf() }
 
     MaterialTheme(colorScheme = lightColorScheme(
         primary = Color(0xFF426B62), background = Color(0xFFF7F8F6), surface = Color.White
     )) {
-        val current = activeTemplate
+        val current = activeItem
         if (current == null) {
-            GalleryScreen(savedDrawings = savedDrawings, onSelectTemplate = { activeTemplate = it })
+            GalleryScreen(
+                selectedMode = selectedMode,
+                onModeChange = { selectedMode = it },
+                savedDrawings = savedDrawings,
+                onSelectItem = { mode, index -> activeItem = mode to index }
+            )
         } else {
-            StudioScreen(templateIndex = current, savedDrawings = savedDrawings, onBackToGallery = { activeTemplate = null })
+            StudioScreen(
+                practiceMode = current.first,
+                templateIndex = current.second,
+                savedDrawings = savedDrawings,
+                onBackToGallery = { activeItem = null }
+            )
         }
     }
 }
 
 @Composable
-private fun GalleryScreen(savedDrawings: Map<Int, List<DrawingStrokeSnapshot>>, onSelectTemplate: (Int) -> Unit) {
+private fun GalleryScreen(
+    selectedMode: PracticeMode,
+    onModeChange: (PracticeMode) -> Unit,
+    savedDrawings: Map<String, List<DrawingStrokeSnapshot>>,
+    onSelectItem: (PracticeMode, Int) -> Unit
+) {
+    val titles = TemplateArtRenderer.getTitles(selectedMode)
+
     Column(Modifier.fillMaxSize().background(Color(0xFFF7F8F6)).padding(horizontal = 16.dp, vertical = 14.dp)) {
         Text("MorozovArt", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
-        Text("Выберите контур для пошагового рисования", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF6D7B75))
-        Spacer(Modifier.height(14.dp))
+        Text(
+            if (selectedMode == PracticeMode.LESSONS) "Пошаговые уроки: 12–14 шагов на каждый цветок"
+            else "Тренажёры навыков: постановка руки, штриховка и нажим",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFF6D7B75)
+        )
+        Spacer(Modifier.height(10.dp))
+
+        // Переключатель режимов: Уроки и курсы / Тренажёры навыков
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PracticeMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = selectedMode == mode,
+                    onClick = { onModeChange(mode) },
+                    label = { Text(mode.title) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
 
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 155.dp),
@@ -82,26 +118,31 @@ private fun GalleryScreen(savedDrawings: Map<Int, List<DrawingStrokeSnapshot>>, 
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            items(TemplateArtRenderer.titles.size) { index ->
-                val hasProgress = !savedDrawings[index].isNullOrEmpty()
+            items(titles.size) { index ->
+                val key = "${selectedMode.name}_$index"
+                val hasProgress = !savedDrawings[key].isNullOrEmpty()
+                val stepsCount = remember(selectedMode, index) {
+                    TemplateArtRenderer.buildPaths(selectedMode, index).steps.size
+                }
+
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    modifier = Modifier.fillMaxWidth().aspectRatio(0.92f).clickable { onSelectTemplate(index) }
+                    modifier = Modifier.fillMaxWidth().aspectRatio(0.92f).clickable { onSelectItem(selectedMode, index) }
                 ) {
                     Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFFFAFBFA), RoundedCornerShape(14.dp)).padding(6.dp)) {
                             AndroidView(
                                 modifier = Modifier.fillMaxSize(),
-                                factory = { ctx -> TemplatePreviewView(ctx).apply { templateIndex = index } },
-                                update = { it.templateIndex = index }
+                                factory = { ctx -> TemplatePreviewView(ctx).apply { practiceMode = selectedMode; templateIndex = index } },
+                                update = { it.practiceMode = selectedMode; it.templateIndex = index }
                             )
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text(TemplateArtRenderer.titles[index], style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color(0xFF20352F))
+                        Text(titles[index], style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color(0xFF20352F))
                         Text(
-                            if (hasProgress) "В процессе" else "Контур • 3 этапа",
+                            if (hasProgress) "В процессе • $stepsCount шагов" else "$stepsCount шагов • 3 этапа",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (hasProgress) Color(0xFF426B62) else Color(0xFF8A9992)
                         )
@@ -114,11 +155,15 @@ private fun GalleryScreen(savedDrawings: Map<Int, List<DrawingStrokeSnapshot>>, 
 
 @Composable
 private fun StudioScreen(
+    practiceMode: PracticeMode,
     templateIndex: Int,
-    savedDrawings: SnapshotStateMap<Int, List<DrawingStrokeSnapshot>>,
+    savedDrawings: SnapshotStateMap<String, List<DrawingStrokeSnapshot>>,
     onBackToGallery: () -> Unit
 ) {
-    val allSteps = remember(templateIndex) { TemplateArtRenderer.buildPaths(templateIndex).steps }
+    val storageKey = "${practiceMode.name}_$templateIndex"
+    val titles = TemplateArtRenderer.getTitles(practiceMode)
+    val allSteps = remember(practiceMode, templateIndex) { TemplateArtRenderer.buildPaths(practiceMode, templateIndex).steps }
+
     var tracing by remember { mutableStateOf(true) }
     var guideStage by remember { mutableIntStateOf(0) }
     var unlockedStage by remember { mutableIntStateOf(0) }
@@ -134,14 +179,19 @@ private fun StudioScreen(
     var selectedBrush by remember { mutableStateOf(BrushStyle.LINER) }
     var drawingView by remember { mutableStateOf<DrawingView?>(null) }
 
-    LaunchedEffect(templateIndex) {
+    LaunchedEffect(storageKey) {
         while (true) {
             delay(1000L)
             elapsedSeconds++
         }
     }
 
-    val stageNames = listOf("1. Контур", "2. Заливка", "3. Детали")
+    val stageNames = if (practiceMode == PracticeMode.LESSONS) {
+        listOf("1. Контур", "2. Заливка", "3. Детали")
+    } else {
+        listOf("1. База", "2. Отработка", "3. Закрепление")
+    }
+
     val stageSteps = remember(allSteps, guideStage) { allSteps.filter { it.stage == guideStage } }
     val currentStepTitle = stageSteps.getOrNull(stepInStage)?.title ?: "Этап завершён!"
 
@@ -149,10 +199,10 @@ private fun StudioScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
-                    drawingView?.let { savedDrawings[templateIndex] = it.exportStrokes() }
+                    drawingView?.let { savedDrawings[storageKey] = it.exportStrokes() }
                     onBackToGallery()
-                }) { Text("← Галерея") }
-                Text(TemplateArtRenderer.titles[templateIndex], style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
+                }) { Text("← Назад") }
+                Text(titles[templateIndex], style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
             }
             Text(
                 "⏱ ${elapsedSeconds / 60}:${(elapsedSeconds % 60).toString().padStart(2, '0')} • Штрихов: $strokesCount",
@@ -222,6 +272,7 @@ private fun StudioScreen(
                 modifier = Modifier.fillMaxSize().padding(8.dp),
                 factory = { context -> DrawingView(context).also { view ->
                     drawingView = view
+                    view.practiceMode = practiceMode
                     view.template = templateIndex
                     view.guideStage = guideStage
                     view.activeStepIndexInStage = stepInStage
@@ -240,9 +291,10 @@ private fun StudioScreen(
                             }
                         }
                     }
-                    view.importStrokes(savedDrawings[templateIndex] ?: emptyList())
+                    view.importStrokes(savedDrawings[storageKey] ?: emptyList())
                 } },
                 update = { view ->
+                    view.practiceMode = practiceMode
                     view.template = templateIndex
                     view.guideStage = guideStage
                     view.activeStepIndexInStage = stepInStage
@@ -282,7 +334,7 @@ private fun StudioScreen(
             OutlinedButton(onClick = { drawingView?.resetViewport() }, modifier = Modifier.weight(1f)) { Text("Вид 1× / 0°") }
             OutlinedButton(onClick = {
                 drawingView?.clearStrokes()
-                savedDrawings[templateIndex] = emptyList()
+                savedDrawings[storageKey] = emptyList()
                 guideStage = 0; unlockedStage = 0; stepInStage = 0; stageProgress = 0
                 strokesCount = 0; elapsedSeconds = 0
                 statusText = "Обведите выделенный контур удобными для вас штрихами"
