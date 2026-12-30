@@ -18,15 +18,14 @@ object TemplateArtRenderer {
         "Ветка", "Ракета", "Велосипед", "Парусник", "Гитара", "Портрет"
     )
 
-    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF7B9489.toInt(); style = Paint.Style.STROKE
-        strokeWidth = 2.0f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+     private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFD2D6D9.toInt(); style = Paint.Style.STROKE
+        strokeWidth = 1.8f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF5D7A6E.toInt(); style = Paint.Style.STROKE
-        strokeWidth = 1.5f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        color = 0xFFDFE3E6.toInt(); style = Paint.Style.STROKE
+        strokeWidth = 1.4f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
-
     fun buildPaths(index: Int): TemplatePaths {
         val out = Path()
         val fill = Path()
