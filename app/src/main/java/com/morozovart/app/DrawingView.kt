@@ -10,12 +10,47 @@ import android.view.View
 import kotlin.math.max
 import kotlin.math.min
 
+data class DrawingStrokeSnapshot(val path: Path, val color: Int, val width: Float)
+
 class DrawingView(context: Context) : View(context) {
     private data class Stroke(val path: Path, val color: Int, val width: Float)
+
+    fun exportStrokes(): List<DrawingStrokeSnapshot> {
+        val result = strokes.map { DrawingStrokeSnapshot(Path(it.path), it.color, it.width) }.toMutableList()
+        currentPath?.let { result.add(DrawingStrokeSnapshot(Path(it), currentColor, currentWidth)) }
+        return result
+    }
+
+    fun importStrokes(saved: List<DrawingStrokeSnapshot>) {
+        strokes.clear()
+        saved.forEach { strokes.add(Stroke(Path(it.path), it.color, it.width)) }
+        currentPath = null
+        invalidate()
+    }
+
+    fun clearStrokes() {
+        strokes.clear()
+        currentPath = null
+        invalidate()
+    }
+
+    fun resetViewport() {
+        scaleFactor = 1f
+        translateX = 0f
+        translateY = 0f
+        invalidate()
+    }
+
     private val strokes = mutableListOf<Stroke>()
     private var currentPath: Path? = null
     private var currentColor = 0xFF263238.toInt()
     private var currentWidth = 5f
+    private var scaleFactor = 1f
+    private var translateX = 0f
+    private var translateY = 0f
+    private var lastFocusX = 0f
+    private var lastFocusY = 0f
+    private var lastSpan = 0f
     var brushWidth: Float = 5f
     var brushColor: Int = 0xFF263238.toInt()
     var template: Int = 0
@@ -38,6 +73,9 @@ class DrawingView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawColor(0xFFFFFFFF.toInt())
+        val viewportSave = canvas.save()
+        canvas.translate(translateX, translateY)
+        canvas.scale(scaleFactor, scaleFactor)
         if (showTemplate) {
             val side = min(width, height) * 0.88f
             val save = canvas.save()
@@ -50,6 +88,7 @@ class DrawingView(context: Context) : View(context) {
             ink.color = s.color; ink.strokeWidth = s.width; canvas.drawPath(s.path, ink)
         }
         currentPath?.let { ink.color = currentColor; ink.strokeWidth = currentWidth; canvas.drawPath(it, ink) }
+        canvas.restoreToCount(viewportSave)
     }
 
     private fun path(c: Canvas, paint: Paint = guide, build: Path.() -> Unit) {
@@ -153,32 +192,69 @@ class DrawingView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val i = event.actionIndex
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                currentColor = brushColor
-                currentWidth = pressureWidth(event, i)
-                currentPath = Path().apply { moveTo(event.getX(i), event.getY(i)) }
-                invalidate(); return true
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                currentPath = null
+                lastFocusX = (event.getX(0) + event.getX(1)) / 2f
+                lastFocusY = (event.getY(0) + event.getY(1)) / 2f
+                lastSpan = pointerSpan(event)
+                return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount >= 2) {
+                    val focusX = (event.getX(0) + event.getX(1)) / 2f
+                    val focusY = (event.getY(0) + event.getY(1)) / 2f
+                    val span = pointerSpan(event)
+                    if (lastSpan > 0f) {
+                        val factor = (span / lastSpan).coerceIn(0.85f, 1.18f)
+                        val newScale = (scaleFactor * factor).coerceIn(1f, 5f)
+                        val ratio = newScale / scaleFactor
+                        translateX = focusX - (focusX - translateX) * ratio
+                        translateY = focusY - (focusY - translateY) * ratio
+                        scaleFactor = newScale
+                    }
+                    translateX += focusX - lastFocusX
+                    translateY += focusY - lastFocusY
+                    lastFocusX = focusX; lastFocusY = focusY; lastSpan = span
+                    invalidate()
+                    return true
+                }
                 val p = currentPath ?: return true
                 val idx = event.findPointerIndex(event.getPointerId(0))
                 if (idx >= 0) {
-                    // Quadratic interpolation smooths the sampled stylus path.
-                    val x = event.getX(idx); val y = event.getY(idx)
+                    val x = (event.getX(idx) - translateX) / scaleFactor
+                    val y = (event.getY(idx) - translateY) / scaleFactor
                     p.lineTo(x, y)
                     currentWidth = pressureWidth(event, idx)
                 }
+                invalidate(); return true
+            }
+            MotionEvent.ACTION_DOWN -> {
+                currentColor = brushColor
+                currentWidth = pressureWidth(event, 0)
+                val x = (event.getX(0) - translateX) / scaleFactor
+                val y = (event.getY(0) - translateY) / scaleFactor
+                currentPath = Path().apply { moveTo(x, y) }
                 invalidate(); return true
             }
             MotionEvent.ACTION_UP -> {
                 currentPath?.let { strokes.add(Stroke(it, currentColor, currentWidth)) }
                 currentPath = null; performClick(); invalidate(); return true
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                lastSpan = 0f
+                return true
+            }
             MotionEvent.ACTION_CANCEL -> { currentPath = null; invalidate(); return true }
         }
         return true
+    }
+
+    private fun pointerSpan(event: MotionEvent): Float {
+        if (event.pointerCount < 2) return 0f
+        val dx = event.getX(0) - event.getX(1)
+        val dy = event.getY(0) - event.getY(1)
+        return kotlin.math.sqrt(dx * dx + dy * dy)
     }
 
     private fun pressureWidth(e: MotionEvent, index: Int): Float {
