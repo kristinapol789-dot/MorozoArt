@@ -175,7 +175,7 @@ private fun StudioScreen(
                             stepInStage = 0
                             stageProgress = 0
                             verdictIsError = false
-                            verdictText = "Этап ${idx + 1}: следуйте за стрелкой"
+                            verdictText = if (idx == 1) "Закрасьте выделенную область" else "Этап ${idx + 1}: следуйте за стрелкой"
                         }
                     },
                     label = { Text(if (isUnlocked) label else "🔒 $label", maxLines = 1) },
@@ -203,7 +203,7 @@ private fun StudioScreen(
                             stepInStage = 0
                             stageProgress = 0
                             verdictIsError = false
-                            verdictText = "Новый этап открыт! Ведите по стрелке"
+                            verdictText = if (next == 1) "Закрасьте выделенную область" else "Прорисуйте объём и прожилки по стрелкам"
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier.height(30.dp)
@@ -283,7 +283,7 @@ private fun StudioScreen(
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = { tracing = !tracing }, modifier = Modifier.weight(1f)) { Text(if (tracing) "Скрыть слой" else "Показать слой") }
-            OutlinedButton(onClick = { drawingView?.resetViewport() }, modifier = Modifier.weight(1f)) { Text("Масштаб 1×") }
+            OutlinedButton(onClick = { drawingView?.resetViewport() }, modifier = Modifier.weight(1f)) { Text("Вид 1× / 0°") }
             OutlinedButton(onClick = {
                 drawingView?.clearStrokes()
                 savedDrawings[templateIndex] = emptyList()
