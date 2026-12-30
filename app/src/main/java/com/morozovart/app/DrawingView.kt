@@ -28,6 +28,7 @@ class DrawingView(context: Context) : View(context) {
     var onStepEvaluated: ((StrokeVerdict, Int) -> Unit)? = null
     var onStepUndone: ((StrokeVerdict, Int) -> Unit)? = null
     var onStrokesChanged: (() -> Unit)? = null
+    var onProgress: ((Float) -> Unit)? = null // 0..1 для текущего шага
 
     var practiceMode = PracticeMode.LESSONS
         set(value) { if (field != value) { field = value; reloadTemplate() } }
@@ -76,7 +77,9 @@ class DrawingView(context: Context) : View(context) {
     }
     private val shaders = HashMap<Int, Shader>()
     private val overlay = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var missing = emptyList<PointF>()
+    private var total = 0
+    private var remaining = mutableListOf<PointF>() // не закрашено законченными штрихами
+    private var live = mutableListOf<PointF>()      // с учётом штриха, который ведут сейчас
 
     private fun checker(color: Int): Shader = shaders.getOrPut(color) {
         val pale = Color.rgb(
@@ -91,44 +94,33 @@ class DrawingView(context: Context) : View(context) {
         }
     }
 
-    /** Границы и объём на уже готовых участках, чтобы детали не сливались. */
+    /** Тонкие границы готовых участков. Цвет ваших штрихов не меняется. */
     private fun drawFinished(canvas: Canvas) {
-        val steps = allSteps ?: return
         val current = activeStep()
-        val finished = steps.filter {
-            it.stage < guideStage ||
-                (it.stage == guideStage && (current == null || it.id < current.id))
-        }
-        finished.filter { it.isFillZone }.flatMap { it.shading }.forEach { s ->
-            overlay.style = Paint.Style.FILL
-            overlay.color = Color.BLACK
-            overlay.shader = LinearGradient(
-                s.from.x, s.from.y, s.to.x, s.to.y,
-                intArrayOf(0x7A2B0A5E, 0x00FFFFFF, 0x80FFF4C2.toInt()), null, Shader.TileMode.CLAMP
-            )
-            canvas.drawPath(s.path, overlay)
-            overlay.shader = null
-            overlay.style = Paint.Style.STROKE
-            overlay.strokeWidth = 1.6f
-            overlay.color = 0xCC241438.toInt()
-            canvas.drawPath(s.path, overlay)
-        }
+        overlay.shader = null
+        overlay.style = Paint.Style.STROKE
+        overlay.strokeWidth = 1.2f
+        overlay.color = 0xCC241438.toInt()
+        allSteps?.filter {
+            !it.isFillZone && (it.stage < guideStage ||
+                (it.stage == guideStage && (current == null || it.id < current.id)))
+        }?.forEach { canvas.drawPath(it.path, overlay) }
     }
 
-    private fun painted(step: GuidedStep): List<Pair<PointF, Float>> {
+    private fun radius(step: GuidedStep, w: Float): Float {
         val scale = min(width, height) * 0.88f / 320f
-        val minimum = (if (step.isFillZone) 2.5f else 4f) * scale
-        return stepPoints.map { (point, w) -> point to max(w / 2f, minimum) }
+        return max(w / 2f, (if (step.isFillZone) 2.5f else 4f) * scale)
     }
 
-    private fun updateMissing() {
+    fun emitProgress() {
         val step = activeStep()
-        missing = if (step == null || stepPoints.isEmpty() || width == 0) emptyList()
-        else evaluator.missing(painted(step), width, height, step)
+        val percent = if (step == null || width == 0) 0
+        else evaluator.percent(total, live.size, step.isFillZone)
+        onProgress?.invoke(percent / 100f)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        updateMissing()
+        reloadStep()
     }
 
     // ---------- Шаги урока ----------
@@ -150,13 +142,34 @@ class DrawingView(context: Context) : View(context) {
         stepPoints.clear()
         strokes.filter { it.stage == guideStage && it.step == activeStepIndexInStage }
             .forEach { s -> s.points.forEach { stepPoints.add(it to s.width) } }
-        updateMissing()
+        val step = activeStep()
+        val targets = if (step == null || width == 0) emptyList() else evaluator.targets(step, width, height)
+        total = targets.size
+        remaining = targets.toMutableList()
+        if (step != null) stepPoints.forEach { (p, w) -> evaluator.cover(remaining, p, radius(step, w)) }
+        live = remaining.toMutableList()
+        emitProgress()
         invalidate()
     }
 
-    private fun evaluate(step: GuidedStep) = evaluator.evaluateStepAccumulated(
-        painted(step), width, height, step, activeStepIndexInStage, stageSteps().size
-    )
+    private fun evaluate(step: GuidedStep): StrokeVerdict {
+        val count = stageSteps().size.coerceAtLeast(1)
+        val percent = if (width == 0) 0 else evaluator.percent(total, remaining.size, step.isFillZone)
+        val done = percent >= 100
+        val stagePercent = ((activeStepIndexInStage + percent / 100f) / count * 100f).toInt()
+        val message = if (done) "Готово! Следующий участок"
+        else "Готово $percent%: дорисуйте там, где точки"
+        return StrokeVerdict(done, percent, message, stagePercent.coerceIn(0, 100))
+    }
+
+    /** Двигает процент прямо во время движения кисти. */
+    private fun coverLive(from: Int) {
+        val step = activeStep() ?: return
+        if (style == BrushStyle.ERASER) return
+        val r = radius(step, strokeSize)
+        for (i in from until points.size) evaluator.cover(live, points[i], r)
+        emitProgress()
+    }
 
     /** Не меньше 60% точек штриха должны лежать рядом с выделенным участком. */
     private fun isOnTarget(step: GuidedStep): Boolean {
@@ -238,9 +251,8 @@ class DrawingView(context: Context) : View(context) {
         strokes.clear()
         undone.clear()
         stepPoints.clear()
-        missing = emptyList()
         cancelStroke()
-        invalidate()
+        reloadStep()
     }
 
     fun resetViewport() {
@@ -278,7 +290,7 @@ class DrawingView(context: Context) : View(context) {
             canvas.drawPath(step.path, overlay)
             // точки там, где ещё нужно дорисовать
             overlay.style = Paint.Style.FILL
-            missing.forEach {
+            live.forEach {
                 overlay.color = Color.WHITE
                 canvas.drawCircle(it.x, it.y, 2.2f, overlay)
                 overlay.color = 0xFF241438.toInt()
@@ -456,8 +468,11 @@ class DrawingView(context: Context) : View(context) {
                 stage = guideStage
                 step = activeStepIndexInStage
                 points.forEach { stepPoints.add(it to strokeSize) }
+                remaining = live.toMutableList()
                 verdict = evaluate(active)
             } else {
+                live = remaining.toMutableList()
+                emitProgress()
                 verdict = evaluate(active).copy(accepted = false, message = "Мимо: ведите по выделенному участку")
             }
         }
@@ -465,7 +480,6 @@ class DrawingView(context: Context) : View(context) {
         undone.clear()
         strokes.add(DrawingStrokeSnapshot(Path(drawn), color, strokeSize, style, points.toList(), stage, step))
         cancelStroke()
-        updateMissing()
 
         verdict?.let {
             if (it.accepted) activeStepIndexInStage += 1
@@ -488,9 +502,12 @@ class DrawingView(context: Context) : View(context) {
                 points.clear()
                 points.add(p)
                 path = Path().apply { moveTo(p.x, p.y) }
+                coverLive(0)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 cancelStroke()
+                live = remaining.toMutableList()
+                emitProgress()
                 rememberFingers(event)
             }
             MotionEvent.ACTION_MOVE -> {
@@ -499,11 +516,13 @@ class DrawingView(context: Context) : View(context) {
                 } else if (path != null) {
                     val i = event.findPointerIndex(pointerId)
                     if (i >= 0) {
+                        val before = points.size
+                        strokeSize = widthFor(event, i)
                         for (h in 0 until event.historySize) {
                             addPoint(event.getHistoricalX(i, h), event.getHistoricalY(i, h))
                         }
                         addPoint(event.getX(i), event.getY(i))
-                        strokeSize = widthFor(event, i)
+                        coverLive(before)
                     }
                 }
             }
@@ -515,6 +534,8 @@ class DrawingView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 cancelStroke()
+                live = remaining.toMutableList()
+                emitProgress()
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
         }
