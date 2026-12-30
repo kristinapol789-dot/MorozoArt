@@ -28,6 +28,7 @@ class DrawingView(context: Context) : View(context) {
     private var currentWidth = 5f
     private var currentStyle = BrushStyle.LINER
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
+    private val progressEvaluator = StrokeProgressEvaluator()
 
     private var scaleFactor = 1f
     private var translateX = 0f
@@ -39,10 +40,16 @@ class DrawingView(context: Context) : View(context) {
     var brushWidth: Float = 5f
     var brushColor: Int = 0xFF263238.toInt()
     var brushStyle: BrushStyle = BrushStyle.LINER
+    var onProgressChanged: ((Int) -> Unit)? = null
+
     var template: Int = 0
-        set(value) { field = value; invalidate() }
-    var guideStage: Int = 1
-        set(value) { field = value; invalidate() }
+        set(value) {
+            if (field != value) { field = value; progressEvaluator.invalidateCache(); invalidate() }
+        }
+    var guideStage: Int = 0
+        set(value) {
+            if (field != value) { field = value; recalculateProgress(); invalidate() }
+        }
     var showTemplate: Boolean = true
         set(value) { field = value; invalidate() }
 
@@ -50,6 +57,22 @@ class DrawingView(context: Context) : View(context) {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    fun recalculateProgress() {
+        val segments = mutableListOf<Pair<PointF, Float>>()
+        for (s in strokes) {
+            if (s.style != BrushStyle.ERASER) {
+                val r = max(14f, s.width * 1.1f)
+                for (pt in s.points) segments.add(pt to r)
+            }
+        }
+        if (currentStyle != BrushStyle.ERASER) {
+            val r = max(14f, currentWidth * 1.1f)
+            for (pt in currentPoints) segments.add(pt to r)
+        }
+        val pct = progressEvaluator.calculatePercent(width, height, template, guideStage, segments)
+        onProgressChanged?.invoke(pct)
+    }
 
     fun exportStrokes(): List<DrawingStrokeSnapshot> {
         val result = strokes.map { DrawingStrokeSnapshot(Path(it.path), it.color, it.width, it.style, it.points.toList()) }.toMutableList()
@@ -60,12 +83,15 @@ class DrawingView(context: Context) : View(context) {
     fun importStrokes(saved: List<DrawingStrokeSnapshot>) {
         strokes.clear()
         saved.forEach { strokes.add(Stroke(Path(it.path), it.color, it.width, it.style, it.points.toList())) }
-        currentPath = null; currentPoints.clear(); activePointerId = MotionEvent.INVALID_POINTER_ID; invalidate()
+        currentPath = null; currentPoints.clear(); activePointerId = MotionEvent.INVALID_POINTER_ID
+        recalculateProgress(); invalidate()
     }
 
-    fun undoLastStroke() { if (strokes.isNotEmpty()) { strokes.removeAt(strokes.lastIndex); invalidate() } }
-    fun clearStrokes() { strokes.clear(); currentPath = null; currentPoints.clear(); activePointerId = MotionEvent.INVALID_POINTER_ID; invalidate() }
+    fun undoLastStroke() { if (strokes.isNotEmpty()) { strokes.removeAt(strokes.lastIndex); recalculateProgress(); invalidate() } }
+    fun clearStrokes() { strokes.clear(); currentPath = null; currentPoints.clear(); activePointerId = MotionEvent.INVALID_POINTER_ID; recalculateProgress(); invalidate() }
     fun resetViewport() { scaleFactor = 1f; translateX = 0f; translateY = 0f; invalidate() }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { super.onSizeChanged(w, h, oldw, oldh); recalculateProgress() }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -106,9 +132,7 @@ class DrawingView(context: Context) : View(context) {
                 ink.maskFilter = BlurMaskFilter(max(2f, width * 0.9f), BlurMaskFilter.Blur.NORMAL); canvas.drawPath(path, ink)
                 ink.alpha = 85; ink.strokeWidth = width * 1.3f; canvas.drawPath(path, ink)
             }
-            BrushStyle.MARKER -> {
-                ink.color = color; ink.alpha = 110; ink.strokeCap = Paint.Cap.SQUARE; ink.strokeWidth = width * 1.6f; canvas.drawPath(path, ink)
-            }
+            BrushStyle.MARKER -> { ink.color = color; ink.alpha = 110; ink.strokeCap = Paint.Cap.SQUARE; ink.strokeWidth = width * 1.6f; canvas.drawPath(path, ink) }
             BrushStyle.SPRAY -> {
                 fillPaint.color = color; fillPaint.alpha = 170
                 val rnd = Random(points.size * 31 + color); val radius = width * 1.8f
@@ -166,7 +190,8 @@ class DrawingView(context: Context) : View(context) {
 
     private fun finishCurrentStroke() {
         currentPath?.let { strokes.add(Stroke(Path(it), currentColor, currentWidth, currentStyle, currentPoints.toList())) }
-        currentPath = null; currentPoints.clear(); activePointerId = MotionEvent.INVALID_POINTER_ID; invalidate()
+        currentPath = null; currentPoints.clear(); activePointerId = MotionEvent.INVALID_POINTER_ID
+        recalculateProgress(); invalidate()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -207,7 +232,7 @@ class DrawingView(context: Context) : View(context) {
                 }
                 val x = viewToCanvasX(event.getX(pointerIndex)); val y = viewToCanvasY(event.getY(pointerIndex))
                 path.lineTo(x, y); currentPoints.add(PointF(x, y)); currentWidth = pressureWidth(event, pointerIndex)
-                invalidate(); return true
+                recalculateProgress(); invalidate(); return true
             }
             MotionEvent.ACTION_POINTER_UP -> { lastSpan = 0f; activePointerId = MotionEvent.INVALID_POINTER_ID; return true }
             MotionEvent.ACTION_UP -> {
