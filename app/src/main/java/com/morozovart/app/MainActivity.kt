@@ -1,7 +1,11 @@
 package com.morozovart.app
 
+import android.content.Context
+import android.graphics.Path
+import android.graphics.PointF
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -15,35 +19,88 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 
-private data class InkColor(val title: String, val color: Int)
+private val Green = Color(0xFF426B62)
+private val Dark = Color(0xFF20352F)
+private val Back = Color(0xFFF7F8F6)
+
 private val palette = listOf(
-    InkColor("Графит", 0xFF263238.toInt()), InkColor("Чёрный", 0xFF111111.toInt()),
-    InkColor("Серый", 0xFF777777.toInt()), InkColor("Белый", 0xFFFFFFFF.toInt()),
-    InkColor("Красный", 0xFFE45757.toInt()), InkColor("Бордовый", 0xFF9E334B.toInt()),
-    InkColor("Оранжевый", 0xFFF29E4C.toInt()), InkColor("Персиковый", 0xFFF4B49A.toInt()),
-    InkColor("Жёлтый", 0xFFE6C84F.toInt()), InkColor("Лаймовый", 0xFF9DBB50.toInt()),
-    InkColor("Зелёный", 0xFF4F9D69.toInt()), InkColor("Бирюзовый", 0xFF42A5A0.toInt()),
-    InkColor("Голубой", 0xFF75B9E7.toInt()), InkColor("Синий", 0xFF477BD1.toInt()),
-    InkColor("Фиолетовый", 0xFF8967B2.toInt()), InkColor("Розовый", 0xFFE58AB2.toInt()),
-    InkColor("Коричневый", 0xFF936B4F.toInt()),
-    InkColor("Охра", 0xFFD49A42.toInt()), InkColor("Терракота", 0xFFC85A3B.toInt()),
-    InkColor("Коралловый", 0xFFFF6F61.toInt()), InkColor("Пыльная роза", 0xFFD48C9C.toInt()),
-    InkColor("Сливовый", 0xFF6B355A.toInt()), InkColor("Лавандовый", 0xFFB39DDB.toInt()),
-    InkColor("Индиго", 0xFF3949AB.toInt()), InkColor("Небесный", 0xFF4FC3F7.toInt()),
-    InkColor("Мятный", 0xFF80CBC4.toInt()), InkColor("Изумрудный", 0xFF1B8A5A.toInt()),
-    InkColor("Оливковый", 0xFF7C8B3A.toInt()), InkColor("Песочный", 0xFFE6CFA8.toInt()),
-    InkColor("Золотой", 0xFFFFCA28.toInt()), InkColor("Шоколадный", 0xFF5D4037.toInt()),
-    InkColor("Сине-серый", 0xFF546E7A.toInt())
+    0xFF263238, 0xFF111111, 0xFF777777, 0xFFFFFFFF, 0xFFE45757, 0xFF9E334B, 0xFFF29E4C, 0xFFF4B49A,
+    0xFFE6C84F, 0xFF9DBB50, 0xFF4F9D69, 0xFF42A5A0, 0xFF75B9E7, 0xFF477BD1, 0xFF8967B2, 0xFFE58AB2,
+    0xFF936B4F, 0xFFD49A42, 0xFFC85A3B, 0xFFFF6F61, 0xFFD48C9C, 0xFF6B355A, 0xFFB39DDB, 0xFF3949AB,
+    0xFF4FC3F7, 0xFF80CBC4, 0xFF1B8A5A, 0xFF7C8B3A, 0xFFE6CFA8, 0xFFFFCA28, 0xFF5D4037, 0xFF546E7A
+).map { it.toInt() }
+
+// ---------- Сохранение прогресса ----------
+
+private data class LessonState(
+    val strokes: List<DrawingStrokeSnapshot>,
+    val stage: Int, val unlocked: Int, val step: Int,
+    val progress: Int, val count: Int, val seconds: Int
 )
+
+private object ProgressStore {
+    private fun file(c: Context, key: String) = File(c.filesDir, "$key.json")
+
+    fun exists(c: Context, key: String) = file(c, key).exists()
+
+    fun delete(c: Context, key: String) {
+        file(c, key).delete()
+    }
+
+    fun save(c: Context, key: String, s: LessonState) {
+        val strokes = JSONArray()
+        s.strokes.forEach { st ->
+            val points = JSONArray()
+            st.points.forEach { points.put(it.x.toDouble()); points.put(it.y.toDouble()) }
+            strokes.put(
+                JSONObject().put("color", st.color).put("width", st.width.toDouble())
+                    .put("style", st.style.name).put("stage", st.stage).put("step", st.step)
+                    .put("pts", points)
+            )
+        }
+        val json = JSONObject().put("strokes", strokes)
+            .put("guide", s.stage).put("unlocked", s.unlocked).put("step", s.step)
+            .put("progress", s.progress).put("count", s.count).put("seconds", s.seconds)
+        runCatching { file(c, key).writeText(json.toString()) }
+    }
+
+    fun load(c: Context, key: String): LessonState? = runCatching {
+        val json = JSONObject(file(c, key).readText())
+        val list = json.getJSONArray("strokes")
+        val strokes = (0 until list.length()).map { i ->
+            val item = list.getJSONObject(i)
+            val a = item.getJSONArray("pts")
+            val points = (0 until a.length() step 2).map {
+                PointF(a.getDouble(it).toFloat(), a.getDouble(it + 1).toFloat())
+            }
+            val path = Path()
+            points.forEachIndexed { n, p -> if (n == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
+            DrawingStrokeSnapshot(
+                path, item.getInt("color"), item.getDouble("width").toFloat(),
+                BrushStyle.valueOf(item.getString("style")), points,
+                item.getInt("stage"), item.getInt("step")
+            )
+        }
+        LessonState(
+            strokes, json.getInt("guide"), json.getInt("unlocked"), json.getInt("step"),
+            json.getInt("progress"), json.getInt("count"), json.getInt("seconds")
+        )
+    }.getOrNull()
+}
+
+// ---------- Приложение ----------
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,97 +111,64 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun MorozovArtApp() {
-    var selectedMode by remember { mutableStateOf(PracticeMode.LESSONS) }
-    var activeItem by remember { mutableStateOf<Pair<PracticeMode, Int>?>(null) }
-    val savedDrawings: SnapshotStateMap<String, List<DrawingStrokeSnapshot>> = remember { mutableStateMapOf() }
+    var mode by remember { mutableStateOf(PracticeMode.LESSONS) }
+    var opened by remember { mutableStateOf<Int?>(null) }
 
-    MaterialTheme(colorScheme = lightColorScheme(
-        primary = Color(0xFF426B62), background = Color(0xFFF7F8F6), surface = Color.White
-    )) {
-        val current = activeItem
-        if (current == null) {
-            GalleryScreen(
-                selectedMode = selectedMode,
-                onModeChange = { selectedMode = it },
-                savedDrawings = savedDrawings,
-                onSelectItem = { mode, index -> activeItem = mode to index }
-            )
+    MaterialTheme(colorScheme = lightColorScheme(primary = Green, background = Back, surface = Color.White)) {
+        val index = opened
+        if (index == null) {
+            Gallery(mode, onMode = { mode = it }, onOpen = { opened = it })
         } else {
-            StudioScreen(
-                practiceMode = current.first,
-                templateIndex = current.second,
-                savedDrawings = savedDrawings,
-                onBackToGallery = { activeItem = null }
-            )
+            Studio(mode, index, onBack = { opened = null })
         }
     }
 }
 
 @Composable
-private fun GalleryScreen(
-    selectedMode: PracticeMode,
-    onModeChange: (PracticeMode) -> Unit,
-    savedDrawings: Map<String, List<DrawingStrokeSnapshot>>,
-    onSelectItem: (PracticeMode, Int) -> Unit
-) {
-    val titles = TemplateArtRenderer.getTitles(selectedMode)
+private fun Gallery(mode: PracticeMode, onMode: (PracticeMode) -> Unit, onOpen: (Int) -> Unit) {
+    val context = LocalContext.current
+    val titles = TemplateArtRenderer.getTitles(mode)
 
-    Column(Modifier.fillMaxSize().background(Color(0xFFF7F8F6)).padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Text("MorozovArt", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
+    Column(Modifier.fillMaxSize().background(Back).safeDrawingPadding().padding(16.dp)) {
+        Text("MorozovArt", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Dark)
         Text(
-            if (selectedMode == PracticeMode.LESSONS) "Пошаговые уроки: 12–14 шагов на каждый цветок"
-            else "Тренажёры навыков: постановка руки, штриховка и нажим",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color(0xFF6D7B75)
+            if (mode == PracticeMode.LESSONS) "Пошаговые уроки рисования цветов"
+            else "Тренажёры: постановка руки, штриховка и нажим",
+            style = MaterialTheme.typography.bodyMedium, color = Green
         )
         Spacer(Modifier.height(10.dp))
-
-        // Переключатель режимов: Уроки и курсы / Тренажёры навыков
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PracticeMode.entries.forEach { mode ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PracticeMode.entries.forEach {
                 FilterChip(
-                    selected = selectedMode == mode,
-                    onClick = { onModeChange(mode) },
-                    label = { Text(mode.title) },
-                    modifier = Modifier.weight(1f)
+                    selected = mode == it, onClick = { onMode(it) },
+                    label = { Text(it.title) }, modifier = Modifier.weight(1f)
                 )
             }
         }
         Spacer(Modifier.height(12.dp))
-
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 155.dp),
+            columns = GridCells.Adaptive(155.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(titles.size) { index ->
-                val key = "${selectedMode.name}_$index"
-                val hasProgress = !savedDrawings[key].isNullOrEmpty()
-                val stepsCount = remember(selectedMode, index) {
-                    TemplateArtRenderer.buildPaths(selectedMode, index).steps.size
-                }
-
+            items(titles.size) { i ->
+                val steps = TemplateArtRenderer.buildPaths(mode, i).steps.size
+                val started = ProgressStore.exists(context, "${mode.name}_$i")
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    modifier = Modifier.fillMaxWidth().aspectRatio(0.92f).clickable { onSelectItem(selectedMode, index) }
+                    modifier = Modifier.aspectRatio(0.92f).clickable { onOpen(i) }
                 ) {
                     Column(Modifier.fillMaxSize().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFFFAFBFA), RoundedCornerShape(14.dp)).padding(6.dp)) {
-                            AndroidView(
-                                modifier = Modifier.fillMaxSize(),
-                                factory = { ctx -> TemplatePreviewView(ctx).apply { practiceMode = selectedMode; templateIndex = index } },
-                                update = { it.practiceMode = selectedMode; it.templateIndex = index }
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(titles[index], style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color(0xFF20352F))
+                        AndroidView(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            factory = { TemplatePreviewView(it) },
+                            update = { it.practiceMode = mode; it.templateIndex = i; it.invalidate() }
+                        )
+                        Text(titles[i], style = MaterialTheme.typography.titleSmall, color = Dark)
                         Text(
-                            if (hasProgress) "В процессе • $stepsCount шагов" else "$stepsCount шагов • 3 этапа",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (hasProgress) Color(0xFF426B62) else Color(0xFF8A9992)
+                            if (started) "В процессе • $steps шагов" else "$steps шагов • 3 этапа",
+                            style = MaterialTheme.typography.labelSmall, color = Green
                         )
                     }
                 }
@@ -153,191 +177,188 @@ private fun GalleryScreen(
     }
 }
 
+private fun hintFor(stage: Int) = when (stage) {
+    0 -> "Обведите выделенный контур"
+    1 -> "Закрасьте выделенную область"
+    else -> "Прорисуйте объём и тонкие детали"
+}
+
 @Composable
-private fun StudioScreen(
-    practiceMode: PracticeMode,
-    templateIndex: Int,
-    savedDrawings: SnapshotStateMap<String, List<DrawingStrokeSnapshot>>,
-    onBackToGallery: () -> Unit
-) {
-    val storageKey = "${practiceMode.name}_$templateIndex"
-    val titles = TemplateArtRenderer.getTitles(practiceMode)
-    val allSteps = remember(practiceMode, templateIndex) { TemplateArtRenderer.buildPaths(practiceMode, templateIndex).steps }
+private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val key = "${mode.name}_$index"
+    val saved = remember(key) { ProgressStore.load(context, key) }
+    val allSteps = remember(key) { TemplateArtRenderer.buildPaths(mode, index).steps }
+
+    var stage by remember { mutableIntStateOf(saved?.stage ?: 0) }
+    var unlocked by remember { mutableIntStateOf(saved?.unlocked ?: 0) }
+    var step by remember { mutableIntStateOf(saved?.step ?: 0) }
+    var progress by remember { mutableIntStateOf(saved?.progress ?: 0) }
+    var count by remember { mutableIntStateOf(saved?.count ?: 0) }
+    var seconds by remember { mutableIntStateOf(saved?.seconds ?: 0) }
+    var status by remember { mutableStateOf(hintFor(saved?.stage ?: 0)) }
 
     var tracing by remember { mutableStateOf(true) }
-    var guideStage by remember { mutableIntStateOf(0) }
-    var unlockedStage by remember { mutableIntStateOf(0) }
-    var stepInStage by remember { mutableIntStateOf(0) }
-    var stageProgress by remember { mutableIntStateOf(0) }
+    var size by remember { mutableFloatStateOf(5f) }
+    var color by remember { mutableIntStateOf(palette[0]) }
+    var brush by remember { mutableStateOf(BrushStyle.LINER) }
+    var view by remember { mutableStateOf<DrawingView?>(null) }
 
-    var statusText by remember { mutableStateOf("Обведите выделенный контур удобными для вас штрихами") }
-    var strokesCount by remember { mutableIntStateOf(0) }
-    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    fun save() {
+        val strokes = view?.exportStrokes() ?: return
+        ProgressStore.save(context, key, LessonState(strokes, stage, unlocked, step, progress, count, seconds))
+    }
 
-    var brushSize by remember { mutableFloatStateOf(5f) }
-    var selectedColor by remember { mutableIntStateOf(0) }
-    var selectedBrush by remember { mutableStateOf(BrushStyle.LINER) }
-    var drawingView by remember { mutableStateOf<DrawingView?>(null) }
+    fun leave() {
+        save()
+        onBack()
+    }
 
-    LaunchedEffect(storageKey) {
+    fun openStage(next: Int) {
+        stage = next
+        step = 0
+        progress = 0
+        status = hintFor(next)
+    }
+
+    BackHandler { leave() }
+
+    LaunchedEffect(key) {
         while (true) {
             delay(1000L)
-            elapsedSeconds++
+            seconds++
         }
     }
 
-    val stageNames = if (practiceMode == PracticeMode.LESSONS) {
-        listOf("1. Контур", "2. Заливка", "3. Детали")
-    } else {
-        listOf("1. База", "2. Отработка", "3. Закрепление")
-    }
+    val names = if (mode == PracticeMode.LESSONS) listOf("1. Контур", "2. Заливка", "3. Детали")
+    else listOf("1. База", "2. Отработка", "3. Закрепление")
+    val stepTitle = allSteps.filter { it.stage == stage }.getOrNull(step)?.title ?: "Этап завершён!"
 
-    val stageSteps = remember(allSteps, guideStage) { allSteps.filter { it.stage == guideStage } }
-    val currentStepTitle = stageSteps.getOrNull(stepInStage)?.title ?: "Этап завершён!"
-
-    Column(Modifier.fillMaxSize().background(Color(0xFFF7F8F6)).padding(horizontal = 14.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
-                    drawingView?.let { savedDrawings[storageKey] = it.exportStrokes() }
-                    onBackToGallery()
-                }) { Text("← Назад") }
-                Text(titles[templateIndex], style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
-            }
+    Column(Modifier.fillMaxSize().background(Back).safeDrawingPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { leave() }) { Text("← Назад") }
             Text(
-                "⏱ ${elapsedSeconds / 60}:${(elapsedSeconds % 60).toString().padStart(2, '0')} • Штрихов: $strokesCount",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF52645C)
+                TemplateArtRenderer.getTitles(mode)[index],
+                modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, color = Dark
             )
-            TextButton(onClick = { drawingView?.undoLastStroke() }) { Text("↶") }
+            Text(
+                "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')} • Штрихов: $count",
+                style = MaterialTheme.typography.labelSmall, color = Green
+            )
+            TextButton(onClick = { view?.undoLastStroke() }) { Text("↶") }
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            stageNames.forEachIndexed { idx, label ->
-                val isUnlocked = idx <= unlockedStage
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            names.forEachIndexed { i, name ->
                 FilterChip(
-                    selected = guideStage == idx,
-                    enabled = isUnlocked,
-                    onClick = {
-                        if (isUnlocked && guideStage != idx) {
-                            guideStage = idx
-                            stepInStage = 0
-                            stageProgress = 0
-                            statusText = if (idx == 1) "Закрасьте выделенную область" else "Зарисуйте выделенный участок"
-                        }
-                    },
-                    label = { Text(if (isUnlocked) label else "🔒 $label", maxLines = 1) },
+                    selected = stage == i, enabled = i <= unlocked,
+                    onClick = { if (stage != i) openStage(i) },
+                    label = { Text(if (i <= unlocked) name else "🔒 $name", maxLines = 1) },
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        Surface(
-            color = Color(0xFFEBF3EF),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-        ) {
-            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text("$currentStepTitle ($stageProgress%)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFF20352F))
-                    Text(statusText, style = MaterialTheme.typography.labelSmall, color = Color(0xFF2E7D32))
-                }
-                if (stageProgress >= 100 && guideStage < 2) {
-                    Button(
-                        onClick = {
-                            val next = guideStage + 1
-                            unlockedStage = maxOf(unlockedStage, next)
-                            guideStage = next
-                            stepInStage = 0
-                            stageProgress = 0
-                            statusText = if (next == 1) "Закрасьте выделенную область" else "Прорисуйте объём и тонкие детали"
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(30.dp)
-                    ) { Text("Далее →", style = MaterialTheme.typography.labelSmall) }
-                }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                Text("$stepTitle ($progress%)", style = MaterialTheme.typography.labelMedium, color = Dark)
+                Text(status, style = MaterialTheme.typography.labelSmall, color = Green)
+            }
+            if (progress >= 100 && stage < 2) {
+                Button(onClick = {
+                    unlocked = maxOf(unlocked, stage + 1)
+                    openStage(stage + 1)
+                }) { Text("Далее →") }
             }
         }
 
-        LinearProgressIndicator(
-            progress = { stageProgress / 100f },
-            modifier = Modifier.fillMaxWidth().height(5.dp),
-            color = if (stageProgress >= 100) Color(0xFF4F9D69) else Color(0xFF426B62),
-            trackColor = Color(0xFFDCE4E0)
-        )
+        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
 
-        Card(Modifier.weight(1f).fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Card(Modifier.weight(1f).fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
             AndroidView(
-                modifier = Modifier.fillMaxSize().padding(8.dp),
-                factory = { context -> DrawingView(context).also { view ->
-                    drawingView = view
-                    view.practiceMode = practiceMode
-                    view.template = templateIndex
-                    view.guideStage = guideStage
-                    view.activeStepIndexInStage = stepInStage
-                    view.showTemplate = tracing
-                    view.brushWidth = brushSize
-                    view.brushColor = palette[selectedColor].color
-                    view.brushStyle = selectedBrush
-                    view.onStepEvaluated = { verdict, nextStepIdx ->
-                        strokesCount++
-                        statusText = verdict.message
-                        stageProgress = verdict.stagePercent
-                        if (verdict.accepted) {
-                            stepInStage = nextStepIdx
-                            if (verdict.stagePercent >= 100 && unlockedStage == guideStage && unlockedStage < 2) {
-                                unlockedStage = guideStage + 1
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    DrawingView(ctx).also { v ->
+                        view = v
+                        v.practiceMode = mode
+                        v.template = index
+                        v.guideStage = stage
+                        v.activeStepIndexInStage = step
+                        v.importStrokes(saved?.strokes ?: emptyList())
+                        v.onStepEvaluated = { verdict, next ->
+                            count++
+                            status = verdict.message
+                            progress = verdict.stagePercent
+                            step = next
+                            if (verdict.accepted && verdict.stagePercent >= 100 && unlocked == stage && stage < 2) {
+                                unlocked = stage + 1
                             }
                         }
+                        v.onStepUndone = { verdict, previous ->
+                            status = verdict.message
+                            progress = verdict.stagePercent
+                            step = previous
+                        }
+                        v.onStrokesChanged = { save() }
                     }
-                    view.importStrokes(savedDrawings[storageKey] ?: emptyList())
-                } },
-                update = { view ->
-                    view.practiceMode = practiceMode
-                    view.template = templateIndex
-                    view.guideStage = guideStage
-                    view.activeStepIndexInStage = stepInStage
-                    view.showTemplate = tracing
-                    view.brushWidth = brushSize
-                    view.brushColor = palette[selectedColor].color
-                    view.brushStyle = selectedBrush
-                    drawingView = view
+                },
+                update = { v ->
+                    v.guideStage = stage
+                    v.activeStepIndexInStage = step
+                    v.showTemplate = tracing
+                    v.brushWidth = size
+                    v.brushColor = color
+                    v.brushStyle = brush
                 }
             )
         }
-        Spacer(Modifier.height(6.dp))
 
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BrushStyle.entries.forEach { style ->
-                FilterChip(selected = selectedBrush == style, onClick = { selectedBrush = style }, label = { Text(style.title) })
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            BrushStyle.entries.forEach {
+                FilterChip(selected = brush == it, onClick = { brush = it }, label = { Text(it.title) })
             }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Размер", color = Color(0xFF40534B), style = MaterialTheme.typography.labelLarge)
-            Slider(value = brushSize, onValueChange = { brushSize = it }, valueRange = 1.5f..22f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-            Text("${brushSize.toInt()} px", color = Color(0xFF40534B), style = MaterialTheme.typography.labelMedium)
+            Text("Размер", color = Dark)
+            Slider(
+                value = size, onValueChange = { size = it }, valueRange = 1.5f..22f,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+            )
+            Text("${size.toInt()} px", color = Dark)
         }
 
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            palette.forEachIndexed { index, item ->
-                Surface(onClick = { selectedColor = index }, shape = CircleShape, color = Color(item.color),
-                    border = if (selectedColor == index) BorderStroke(3.dp, Color(0xFF426B62)) else BorderStroke(1.dp, Color(0xFFDDDDDD)),
-                    modifier = Modifier.size(if (selectedColor == index) 34.dp else 28.dp)) {}
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            palette.forEach {
+                Surface(
+                    onClick = { color = it },
+                    shape = CircleShape,
+                    color = Color(it),
+                    border = BorderStroke(if (color == it) 3.dp else 1.dp, if (color == it) Green else Color.LightGray),
+                    modifier = Modifier.size(if (color == it) 34.dp else 28.dp)
+                ) {}
             }
         }
-        Spacer(Modifier.height(6.dp))
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { tracing = !tracing }, modifier = Modifier.weight(1f)) { Text(if (tracing) "Скрыть слой" else "Показать слой") }
-            OutlinedButton(onClick = { drawingView?.resetViewport() }, modifier = Modifier.weight(1f)) { Text("Вид 1× / 0°") }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = { tracing = !tracing }, modifier = Modifier.weight(1f)) {
+                Text(if (tracing) "Скрыть слой" else "Показать слой")
+            }
+            OutlinedButton(onClick = { view?.resetViewport() }, modifier = Modifier.weight(1f)) {
+                Text("Вид 1× / 0°")
+            }
             OutlinedButton(onClick = {
-                drawingView?.clearStrokes()
-                savedDrawings[storageKey] = emptyList()
-                guideStage = 0; unlockedStage = 0; stepInStage = 0; stageProgress = 0
-                strokesCount = 0; elapsedSeconds = 0
-                statusText = "Обведите выделенный контур удобными для вас штрихами"
+                view?.clearStrokes()
+                ProgressStore.delete(context, key)
+                unlocked = 0
+                openStage(0)
+                count = 0
+                seconds = 0
             }, modifier = Modifier.weight(1f)) { Text("Сброс") }
         }
     }
