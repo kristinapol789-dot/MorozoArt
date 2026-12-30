@@ -21,6 +21,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 
 private data class InkColor(val title: String, val color: Int)
 private val palette = listOf(
+    // Базовые 17 цветов
     InkColor("Графит", 0xFF263238.toInt()), InkColor("Чёрный", 0xFF111111.toInt()),
     InkColor("Серый", 0xFF777777.toInt()), InkColor("Белый", 0xFFFFFFFF.toInt()),
     InkColor("Красный", 0xFFE45757.toInt()), InkColor("Бордовый", 0xFF9E334B.toInt()),
@@ -29,8 +30,18 @@ private val palette = listOf(
     InkColor("Зелёный", 0xFF4F9D69.toInt()), InkColor("Бирюзовый", 0xFF42A5A0.toInt()),
     InkColor("Голубой", 0xFF75B9E7.toInt()), InkColor("Синий", 0xFF477BD1.toInt()),
     InkColor("Фиолетовый", 0xFF8967B2.toInt()), InkColor("Розовый", 0xFFE58AB2.toInt()),
-    InkColor("Коричневый", 0xFF936B4F.toInt())
+    InkColor("Коричневый", 0xFF936B4F.toInt()),
+    // 15 новых оттенков
+    InkColor("Охра", 0xFFD49A42.toInt()), InkColor("Терракота", 0xFFC85A3B.toInt()),
+    InkColor("Коралловый", 0xFFFF6F61.toInt()), InkColor("Пыльная роза", 0xFFD48C9C.toInt()),
+    InkColor("Сливовый", 0xFF6B355A.toInt()), InkColor("Лавандовый", 0xFFB39DDB.toInt()),
+    InkColor("Индиго", 0xFF3949AB.toInt()), InkColor("Небесный", 0xFF4FC3F7.toInt()),
+    InkColor("Мятный", 0xFF80CBC4.toInt()), InkColor("Изумрудный", 0xFF1B8A5A.toInt()),
+    InkColor("Оливковый", 0xFF7C8B3A.toInt()), InkColor("Песочный", 0xFFE6CFA8.toInt()),
+    InkColor("Золотой", 0xFFFFCA28.toInt()), InkColor("Шоколадный", 0xFF5D4037.toInt()),
+    InkColor("Сине-серый", 0xFF546E7A.toInt())
 )
+
 private val templates = listOf(
     "Цветок", "Домик", "Рыбка", "Бабочка", "Кот", "Горы", "Чашка",
     "Лист", "Ракета", "Велосипед", "Парусник", "Гитара", "Портрет"
@@ -49,18 +60,20 @@ private fun MorozovArtScreen() {
     var selected by remember { mutableIntStateOf(0) }
     var brushSize by remember { mutableFloatStateOf(5f) }
     var selectedColor by remember { mutableIntStateOf(0) }
+    var selectedBrush by remember { mutableStateOf(BrushStyle.LINER) }
     var drawingView by remember { mutableStateOf<DrawingView?>(null) }
     val savedDrawings: SnapshotStateMap<Int, List<DrawingStrokeSnapshot>> = remember { mutableStateMapOf() }
 
     MaterialTheme(colorScheme = lightColorScheme(
         primary = Color(0xFF426B62), background = Color(0xFFF7F8F6), surface = Color.White
     )) {
-        Column(Modifier.fillMaxSize().background(Color(0xFFF7F8F6)).padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text("MorozovArt", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF20352F))
-            Text("Рисуй. Учись. Создавай.", color = Color(0xFF6D7B75))
-            Spacer(Modifier.height(10.dp))
-            Text("Шаблоны", style = MaterialTheme.typography.labelLarge, color = Color(0xFF52645C))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(Modifier.fillMaxSize().background(Color(0xFFF7F8F6)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("MorozovArt", style = MaterialTheme.typography.headlineSmall, color = Color(0xFF20352F))
+                TextButton(onClick = { drawingView?.undoLastStroke() }) { Text("↶ Отменить") }
+            }
+
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 templates.forEachIndexed { index, title ->
                     FilterChip(selected == index, onClick = {
                         if (selected != index) {
@@ -70,7 +83,8 @@ private fun MorozovArtScreen() {
                     }, label = { Text(title) })
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
+
             Card(Modifier.weight(1f).fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 AndroidView(
@@ -81,6 +95,7 @@ private fun MorozovArtScreen() {
                         view.showTemplate = tracing
                         view.brushWidth = brushSize
                         view.brushColor = palette[selectedColor].color
+                        view.brushStyle = selectedBrush
                         view.importStrokes(savedDrawings[selected] ?: emptyList())
                     } },
                     update = { view ->
@@ -91,40 +106,51 @@ private fun MorozovArtScreen() {
                         view.showTemplate = tracing
                         view.brushWidth = brushSize
                         view.brushColor = palette[selectedColor].color
+                        view.brushStyle = selectedBrush
                         drawingView = view
                     }
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
+
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BrushStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = selectedBrush == style,
+                        onClick = { selectedBrush = style },
+                        label = { Text(style.title) }
+                    )
+                }
+            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Кисть", color = Color(0xFF40534B), style = MaterialTheme.typography.labelLarge)
-                Slider(value = brushSize, onValueChange = { brushSize = it }, valueRange = 1.5f..18f,
+                Text("Размер", color = Color(0xFF40534B), style = MaterialTheme.typography.labelLarge)
+                Slider(value = brushSize, onValueChange = { brushSize = it }, valueRange = 1.5f..22f,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
                 Text("${brushSize.toInt()} px", color = Color(0xFF40534B), style = MaterialTheme.typography.labelMedium)
             }
-            Text("Цвета", color = Color(0xFF40534B), style = MaterialTheme.typography.labelLarge)
+
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 palette.forEachIndexed { index, item ->
                     Surface(onClick = { selectedColor = index }, shape = CircleShape, color = Color(item.color),
                         border = if (selectedColor == index) BorderStroke(3.dp, Color(0xFF426B62)) else BorderStroke(1.dp, Color(0xFFDDDDDD)),
-                        modifier = Modifier.size(if (selectedColor == index) 35.dp else 29.dp)) {}
+                        modifier = Modifier.size(if (selectedColor == index) 34.dp else 28.dp)) {}
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(6.dp))
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = { tracing = !tracing }, modifier = Modifier.weight(1f)) {
-                    Text(if (tracing) "Скрыть образец" else "Показать образец")
+                    Text(if (tracing) "Скрыть" else "Образец")
+                }
+                OutlinedButton(onClick = { drawingView?.resetViewport() }, modifier = Modifier.weight(1f)) {
+                    Text("Масштаб 1×")
                 }
                 OutlinedButton(onClick = {
                     drawingView?.clearStrokes()
                     savedDrawings[selected] = emptyList()
                 }, modifier = Modifier.weight(1f)) { Text("Очистить") }
             }
-            OutlinedButton(onClick = { drawingView?.resetViewport() }, modifier = Modifier.fillMaxWidth()) {
-                Text("Сбросить масштаб и положение")
-            }
-            Text("Рисунок сохраняется отдельно для каждого шаблона при переключении. Палитра и размер применяются к новым штрихам.",
-                style = MaterialTheme.typography.bodySmall, color = Color(0xFF718078), modifier = Modifier.padding(top = 5.dp))
         }
     }
 }
