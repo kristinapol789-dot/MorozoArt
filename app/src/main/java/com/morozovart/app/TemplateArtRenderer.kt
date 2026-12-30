@@ -31,17 +31,96 @@ data class TemplatePaths(
     val steps: List<GuidedStep>
 )
 
-private const val ROSE = 0xFFE0264F.toInt()
-private const val PINK = 0xFFF25C9D.toInt()
-private const val PLUM = 0xFF9C1F7A.toInt()
-private const val BLUE = 0xFF3F6FE8.toInt()
-private const val LILAC = 0xFF8E5BE0.toInt()
-private const val CREAM = 0xFFFFE9B0.toInt()
-private const val YELLOW = 0xFFFFB300.toInt()
-private const val ORANGE = 0xFFFF5A1F.toInt()
-private const val LEAF = 0xFF27A35A.toInt()
-private const val STEM = 0xFF3F8A33.toInt()
-private const val CLAY = 0xFFD2622F.toInt()
+private const val ROSE = 0xFFFF3D71.toInt()
+private const val PINK = 0xFFFF6FB5.toInt()
+private const val PLUM = 0xFFB5179E.toInt()
+private const val BLUE = 0xFF4D7CFF.toInt()
+private const val LILAC = 0xFFA66CFF.toInt()
+private const val CREAM = 0xFFFFE8A3.toInt()
+private const val YELLOW = 0xFFFFC42E.toInt()
+private const val ORANGE = 0xFFFF7A30.toInt()
+private const val LEAF = 0xFF22C07A.toInt()
+private const val STEM = 0xFF2F9E5B.toInt()
+private const val CLAY = 0xFFFF8A5B.toInt()
+
+/** Делает ровно 20 шагов: 7 контуров, 7 заливок, 6 деталей. */
+private object Balancer {
+    fun balance(steps: List<GuidedStep>): List<GuidedStep> {
+        val result = mutableListOf<GuidedStep>()
+        listOf(7, 7, 6).forEachIndexed { stage, wanted ->
+            val list = steps.filter { it.stage == stage }.toMutableList()
+            while (list.size > wanted) {
+                // объединяем два самых маленьких участка одного цвета
+                val pair = list.groupBy { it.color }.values.filter { it.size > 1 }
+                    .map { group -> group.sortedBy { size(it) }.take(2) }
+                    .minByOrNull { size(it[0]) + size(it[1]) } ?: break
+                list[list.indexOf(pair[0])] = merge(pair[0], pair[1])
+                list.remove(pair[1])
+            }
+            while (list.size in 1 until wanted) {
+                // делим самый большой участок пополам
+                val big = list.maxByOrNull { size(it) } ?: break
+                val halves = split(big)
+                if (halves.size < 2) break
+                val at = list.indexOf(big)
+                list[at] = halves[0]
+                list.add(at + 1, halves[1])
+            }
+            result.addAll(list)
+        }
+        return result.mapIndexed { i, s -> s.copy(id = i) }
+    }
+
+    private fun size(step: GuidedStep): Float {
+        if (step.isFillZone) {
+            val region = Region().apply { setPath(step.path, Region(0, 0, 320, 320)) }
+            val rects = RegionIterator(region)
+            val r = Rect()
+            var area = 0f
+            while (rects.next(r)) area += r.width() * r.height()
+            return area
+        }
+        val measure = PathMeasure(step.path, false)
+        var length = 0f
+        do { length += measure.length } while (measure.nextContour())
+        return length
+    }
+
+    private fun merge(a: GuidedStep, b: GuidedStep): GuidedStep {
+        val path = Path(a.path)
+        if (a.isFillZone) path.op(b.path, Path.Op.UNION) else path.addPath(b.path)
+        return a.copy(path = path)
+    }
+
+    private fun split(step: GuidedStep): List<GuidedStep> {
+        val paths = if (step.isFillZone) {
+            val b = RectF()
+            step.path.computeBounds(b, true)
+            val wide = b.width() > b.height()
+            val first = RectF(b.left, b.top, if (wide) b.centerX() else b.right, if (wide) b.bottom else b.centerY())
+            val second = RectF(if (wide) b.centerX() else b.left, if (wide) b.top else b.centerY(), b.right, b.bottom)
+            listOf(first, second).map { rect ->
+                val half = Path().apply { addRect(rect, Path.Direction.CW) }
+                half.op(step.path, Path.Op.INTERSECT)
+                half
+            }
+        } else {
+            val middle = size(step) / 2f
+            val halves = listOf(Path(), Path())
+            val measure = PathMeasure(step.path, false)
+            var passed = 0f
+            do {
+                val length = measure.length
+                val cut = (middle - passed).coerceIn(0f, length)
+                if (cut > 0f) measure.getSegment(0f, cut, halves[0], true)
+                if (cut < length) measure.getSegment(cut, length, halves[1], true)
+                passed += length
+            } while (measure.nextContour())
+            halves
+        }
+        return paths.filter { !it.isEmpty }.map { step.copy(path = it) }
+    }
+}
 
 /** Деталь рисунка. shade: точка тени, light: точка света. */
 private class Part(
@@ -444,7 +523,7 @@ object TemplateArtRenderer {
         fun join(stage: Int) = Path().apply {
             art.steps.filter { it.stage == stage }.forEach { addPath(it.path) }
         }
-        art to TemplatePaths(join(0), join(1), join(2), art.steps)
+        art to TemplatePaths(join(0), join(1), join(2), Balancer.balance(art.steps))
     }
 
     fun buildPaths(mode: PracticeMode, index: Int): TemplatePaths = load(mode, index).second
