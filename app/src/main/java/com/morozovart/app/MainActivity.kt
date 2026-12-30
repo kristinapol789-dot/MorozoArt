@@ -5,12 +5,24 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoFixNormal
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -184,6 +196,29 @@ private fun hintFor(stage: Int) = when (stage) {
 }
 
 @Composable
+private fun ToolButton(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) Color(0xFF414356) else Color.White,
+        border = BorderStroke(1.dp, Color(0xFFDDDDE3)),
+        modifier = Modifier.size(46.dp)
+    ) {
+        Icon(
+            icon, contentDescription = label, modifier = Modifier.padding(11.dp),
+            tint = if (selected) Color.White else Color(0xFF333544)
+        )
+    }
+}
+
+private fun Modifier.vertical() = this
+    .graphicsLayer { rotationZ = 270f; transformOrigin = TransformOrigin(0f, 0f) }
+    .layout { measurable, c ->
+        val p = measurable.measure(Constraints(c.minHeight, c.maxHeight, c.minWidth, c.maxWidth))
+        layout(p.height, p.width) { p.place(-p.width, 0) }
+    }
+
+@Composable
 private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
     val context = LocalContext.current
     val key = "${mode.name}_$index"
@@ -198,11 +233,16 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
     var seconds by remember { mutableIntStateOf(saved?.seconds ?: 0) }
     var status by remember { mutableStateOf(hintFor(saved?.stage ?: 0)) }
 
-    var tracing by remember { mutableStateOf(true) }
-    var size by remember { mutableFloatStateOf(5f) }
+    var showMask by remember { mutableStateOf(true) }
+    var size by remember { mutableFloatStateOf(8f) }
     var color by remember { mutableIntStateOf(palette[0]) }
     var brush by remember { mutableStateOf(BrushStyle.LINER) }
     var view by remember { mutableStateOf<DrawingView?>(null) }
+
+    var menu by remember { mutableStateOf(false) }
+    var brushes by remember { mutableStateOf(false) }
+    var colors by remember { mutableStateOf(false) }
+    var bigExample by remember { mutableStateOf(false) }
 
     fun save() {
         val strokes = view?.exportStrokes() ?: return
@@ -230,136 +270,170 @@ private fun Studio(mode: PracticeMode, index: Int, onBack: () -> Unit) {
         }
     }
 
-    val names = if (mode == PracticeMode.LESSONS) listOf("1. Контур", "2. Заливка", "3. Детали")
-    else listOf("1. База", "2. Отработка", "3. Закрепление")
-    val stepTitle = allSteps.filter { it.stage == stage }.getOrNull(step)?.title ?: "Этап завершён!"
+    val total = allSteps.size
+    val done = allSteps.count { it.stage < stage } + step
+    val number = minOf(done + 1, total)
 
-    Column(Modifier.fillMaxSize().background(Back).safeDrawingPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { leave() }) { Text("← Назад") }
-            Text(
-                TemplateArtRenderer.getTitles(mode)[index],
-                modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, color = Dark
-            )
-            Text(
-                "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')} • Штрихов: $count",
-                style = MaterialTheme.typography.labelSmall, color = Green
-            )
-            TextButton(onClick = { view?.undoLastStroke() }) { Text("↶") }
-        }
+    Row(Modifier.fillMaxSize().background(Color(0xFFDCDCDC)).safeDrawingPadding()) {
+        // Левая панель инструментов
+        Column(
+            Modifier.fillMaxHeight().width(62.dp).background(Color(0xFFF2F3F7))
+                .verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box {
+                ToolButton(Icons.Default.Menu, "Меню") { menu = true }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    fun item(title: String, action: () -> Unit): @Composable () -> Unit = {
+                        DropdownMenuItem(text = { Text(title) }, onClick = { menu = false; action() })
+                    }
+                    item("← В галерею") { leave() }()
+                    listOf("Этап 1: контур", "Этап 2: заливка", "Этап 3: детали").forEachIndexed { i, name ->
+                        if (i <= unlocked) item(name) { openStage(i); save() }()
+                    }
+                    item(if (showMask) "Скрыть маску" else "Показать маску") { showMask = !showMask }()
+                    item("Выровнять холст") { view?.resetViewport() }()
+                    item("Начать заново") {
+                        view?.clearStrokes()
+                        ProgressStore.delete(context, key)
+                        unlocked = 0
+                        openStage(0)
+                        count = 0
+                        seconds = 0
+                    }()
+                }
+            }
+            ToolButton(Icons.AutoMirrored.Filled.Undo, "Отменить") { view?.undoLastStroke() }
+            ToolButton(Icons.AutoMirrored.Filled.Redo, "Вернуть") { view?.redoStroke() }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            names.forEachIndexed { i, name ->
-                FilterChip(
-                    selected = stage == i, enabled = i <= unlocked,
-                    onClick = { if (stage != i) openStage(i) },
-                    label = { Text(if (i <= unlocked) name else "🔒 $name", maxLines = 1) },
-                    modifier = Modifier.weight(1f)
+            Surface(
+                onClick = { colors = true },
+                shape = CircleShape,
+                color = Color(color),
+                border = BorderStroke(3.dp, Color(0xFFB9B9C2)),
+                modifier = Modifier.size(42.dp)
+            ) {}
+
+            Box(Modifier.size(46.dp, 160.dp), contentAlignment = Alignment.TopCenter) {
+                Slider(
+                    value = size, onValueChange = { size = it }, valueRange = 2f..30f,
+                    modifier = Modifier.vertical().width(160.dp).height(46.dp)
                 )
             }
+
+            Box {
+                ToolButton(Icons.Default.Brush, "Кисть", brush != BrushStyle.ERASER) { brushes = true }
+                DropdownMenu(expanded = brushes, onDismissRequest = { brushes = false }) {
+                    BrushStyle.entries.filter { it != BrushStyle.ERASER }.forEach {
+                        DropdownMenuItem(text = { Text(it.title) }, onClick = { brush = it; brushes = false })
+                    }
+                }
+            }
+            ToolButton(Icons.Default.AutoFixNormal, "Ластик", brush == BrushStyle.ERASER) {
+                brush = BrushStyle.ERASER
+            }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                Text("$stepTitle ($progress%)", style = MaterialTheme.typography.labelMedium, color = Dark)
-                Text(status, style = MaterialTheme.typography.labelSmall, color = Green)
+        Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp)) {
+            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                LinearProgressIndicator(
+                    progress = { if (total == 0) 0f else done.toFloat() / total },
+                    modifier = Modifier.weight(1f).height(14.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text("$number/$total", fontWeight = FontWeight.Bold)
             }
-            if (progress >= 100 && stage < 2) {
-                Button(onClick = {
-                    unlocked = maxOf(unlocked, stage + 1)
-                    openStage(stage + 1)
-                }) { Text("Далее →") }
-            }
-        }
+            Text(status, style = MaterialTheme.typography.labelSmall, color = Dark)
 
-        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(6.dp))
-
-        Card(Modifier.weight(1f).fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    DrawingView(ctx).also { v ->
-                        view = v
-                        v.practiceMode = mode
-                        v.template = index
+            Box(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp).clipToBounds()) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        DrawingView(ctx).also { v ->
+                            view = v
+                            v.practiceMode = mode
+                            v.template = index
+                            v.guideStage = stage
+                            v.activeStepIndexInStage = step
+                            v.importStrokes(saved?.strokes ?: emptyList())
+                            v.onStepEvaluated = { verdict, next ->
+                                count++
+                                status = verdict.message
+                                progress = verdict.stagePercent
+                                step = next
+                                // этап закончен: сразу переходим к следующему
+                                if (verdict.accepted && verdict.stagePercent >= 100 && stage < 2) {
+                                    unlocked = maxOf(unlocked, stage + 1)
+                                    openStage(stage + 1)
+                                }
+                            }
+                            v.onStepUndone = { verdict, previous ->
+                                stage = v.guideStage
+                                step = previous
+                                status = verdict.message
+                                progress = verdict.stagePercent
+                            }
+                            v.onStrokesChanged = { save() }
+                        }
+                    },
+                    update = { v ->
                         v.guideStage = stage
                         v.activeStepIndexInStage = step
-                        v.importStrokes(saved?.strokes ?: emptyList())
-                        v.onStepEvaluated = { verdict, next ->
-                            count++
-                            status = verdict.message
-                            progress = verdict.stagePercent
-                            step = next
-                            if (verdict.accepted && verdict.stagePercent >= 100 && unlocked == stage && stage < 2) {
-                                unlocked = stage + 1
+                        v.showTemplate = showMask
+                        v.brushWidth = size
+                        v.brushColor = color
+                        v.brushStyle = brush
+                    }
+                )
+
+                // Образец в углу; нажатие увеличивает
+                Card(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                        .size(if (bigExample) 240.dp else 100.dp)
+                        .clickable { bigExample = !bigExample },
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, Color.LightGray)
+                ) {
+                    Box {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize().padding(4.dp),
+                            factory = { TemplatePreviewView(it) },
+                            update = { it.practiceMode = mode; it.templateIndex = index }
+                        )
+                        Box(Modifier.matchParentSize().clickable { bigExample = !bigExample })
+                    }
+                }
+            }
+        }
+    }
+
+    if (colors) {
+        AlertDialog(
+            onDismissRequest = { colors = false },
+            confirmButton = { TextButton(onClick = { colors = false }) { Text("Закрыть") } },
+            title = { Text("Палитра") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    palette.chunked(5).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach {
+                                Surface(
+                                    onClick = {
+                                        color = it
+                                        if (brush == BrushStyle.ERASER) brush = BrushStyle.LINER
+                                        colors = false
+                                    },
+                                    shape = CircleShape,
+                                    color = Color(it),
+                                    border = BorderStroke(if (color == it) 3.dp else 1.dp, Color.Gray),
+                                    modifier = Modifier.size(40.dp)
+                                ) {}
                             }
                         }
-                        v.onStepUndone = { verdict, previous ->
-                            status = verdict.message
-                            progress = verdict.stagePercent
-                            step = previous
-                        }
-                        v.onStrokesChanged = { save() }
                     }
-                },
-                update = { v ->
-                    v.guideStage = stage
-                    v.activeStepIndexInStage = step
-                    v.showTemplate = tracing
-                    v.brushWidth = size
-                    v.brushColor = color
-                    v.brushStyle = brush
                 }
-            )
-        }
-
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BrushStyle.entries.forEach {
-                FilterChip(selected = brush == it, onClick = { brush = it }, label = { Text(it.title) })
             }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Размер", color = Dark)
-            Slider(
-                value = size, onValueChange = { size = it }, valueRange = 1.5f..22f,
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-            )
-            Text("${size.toInt()} px", color = Dark)
-        }
-
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            palette.forEach {
-                Surface(
-                    onClick = { color = it },
-                    shape = CircleShape,
-                    color = Color(it),
-                    border = BorderStroke(if (color == it) 3.dp else 1.dp, if (color == it) Green else Color.LightGray),
-                    modifier = Modifier.size(if (color == it) 34.dp else 28.dp)
-                ) {}
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { tracing = !tracing }, modifier = Modifier.weight(1f)) {
-                Text(if (tracing) "Скрыть слой" else "Показать слой")
-            }
-            OutlinedButton(onClick = { view?.resetViewport() }, modifier = Modifier.weight(1f)) {
-                Text("Вид 1× / 0°")
-            }
-            OutlinedButton(onClick = {
-                view?.clearStrokes()
-                ProgressStore.delete(context, key)
-                unlocked = 0
-                openStage(0)
-                count = 0
-                seconds = 0
-            }, modifier = Modifier.weight(1f)) { Text("Сброс") }
-        }
+        )
     }
 }
