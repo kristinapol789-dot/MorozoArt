@@ -17,8 +17,12 @@ data class GuidedStep(
     val stage: Int, // 0 = контур, 1 = заливка, 2 = объём и детали
     val title: String,
     val path: Path,
-    val isFillZone: Boolean = false
+    val isFillZone: Boolean = false,
+    val color: Int = 0, // цвет, который даёт игра; 0 = любой
+    val shading: List<Shade> = emptyList()
 )
+
+class Shade(val path: Path, val from: PointF, val to: PointF)
 
 data class TemplatePaths(
     val outline: Path,
@@ -27,17 +31,17 @@ data class TemplatePaths(
     val steps: List<GuidedStep>
 )
 
-private const val ROSE = 0xFFD9405F.toInt()
-private const val PINK = 0xFFE879A8.toInt()
-private const val PLUM = 0xFFA83D7E.toInt()
-private const val BLUE = 0xFF6F8FD8.toInt()
-private const val LILAC = 0xFF9A82D0.toInt()
-private const val CREAM = 0xFFF3EBD3.toInt()
-private const val YELLOW = 0xFFF2B82E.toInt()
-private const val ORANGE = 0xFFEF6C45.toInt()
-private const val LEAF = 0xFF4F9461.toInt()
-private const val STEM = 0xFF5E8A45.toInt()
-private const val CLAY = 0xFFC4704A.toInt()
+private const val ROSE = 0xFFE0264F.toInt()
+private const val PINK = 0xFFF25C9D.toInt()
+private const val PLUM = 0xFF9C1F7A.toInt()
+private const val BLUE = 0xFF3F6FE8.toInt()
+private const val LILAC = 0xFF8E5BE0.toInt()
+private const val CREAM = 0xFFFFE9B0.toInt()
+private const val YELLOW = 0xFFFFB300.toInt()
+private const val ORANGE = 0xFFFF5A1F.toInt()
+private const val LEAF = 0xFF27A35A.toInt()
+private const val STEM = 0xFF3F8A33.toInt()
+private const val CLAY = 0xFFD2622F.toInt()
 
 /** Деталь рисунка. shade: точка тени, light: точка света. */
 private class Part(
@@ -50,21 +54,81 @@ private class Art {
     val parts = mutableListOf<Part>() // порядок = от дальних к ближним
     val steps = mutableListOf<GuidedStep>()
 
-    private fun addStep(stage: Int, title: String, path: Path, fill: Boolean = false) {
-        steps.add(GuidedStep(steps.size, stage, title, path, fill))
+    private fun addStep(
+        stage: Int, title: String, path: Path, fill: Boolean = false,
+        color: Int = 0, shading: List<Shade> = emptyList()
+    ) {
+        if (path.isEmpty) return
+        steps.add(GuidedStep(steps.size, stage, title, path, fill, color, shading))
     }
 
-    fun contour(title: String, list: List<Part>) =
-        addStep(0, title, Path().apply { list.forEach { addPath(it.path) } })
+    private fun area(part: Part): Path {
+        if (part.lineWidth == 0f) return Path(part.path)
+        val brush = Paint().apply { style = Paint.Style.STROKE; strokeWidth = part.lineWidth }
+        return Path().also { brush.getFillPath(part.path, it) }
+    }
+
+    /** Только видимая часть детали: всё, что лежит поверх, вырезается. */
+    private val visibleCache = HashMap<Part, Path>()
+    private fun visible(part: Part): Path = visibleCache.getOrPut(part) {
+        val result = area(part)
+        for (i in parts.indexOf(part) + 1 until parts.size) result.op(area(parts[i]), Path.Op.DIFFERENCE)
+        result
+    }
+
+    private fun darker(c: Int) = Color.rgb(
+        (Color.red(c) * 0.6f).toInt(), (Color.green(c) * 0.6f).toInt(), (Color.blue(c) * 0.6f).toInt()
+    )
+
+    fun contour(title: String, list: List<Part>) {
+        list.groupBy { it.color }.forEach { (color, group) ->
+            val lines = Path()
+            group.forEach { lines.addPath(if (it.lineWidth > 0f) it.path else visible(it)) }
+            addStep(0, title, lines, color = darker(color))
+        }
+    }
 
     fun fill(title: String, list: List<Part>) {
-        val union = Path()
-        list.forEach { union.op(it.path, Path.Op.UNION) }
-        addStep(1, title, union, true)
+        list.groupBy { it.color }.forEach { (color, group) ->
+            val union = Path()
+            group.forEach { union.op(visible(it), Path.Op.UNION) }
+            val shading = group.mapNotNull { p ->
+                val from = p.shade
+                val to = p.light
+                if (from != null && to != null) Shade(visible(p), from, to) else null
+            }
+            addStep(1, title, union, true, color, shading)
+        }
     }
 
-    fun detail(title: String, list: List<Part>) =
-        addStep(2, title, Path().apply { list.forEach { p -> p.veins?.let { addPath(it) } } })
+    fun detail(title: String, list: List<Part>) {
+        list.groupBy { it.color }.forEach { (color, group) ->
+            val lines = Path()
+            group.forEach { p -> p.veins?.let { lines.addPath(clip(it, visible(p))) } }
+            addStep(2, title, lines, color = darker(color))
+        }
+    }
+
+    /** Оставляет только те куски линий, которые видны на детали. */
+    private fun clip(lines: Path, area: Path): Path {
+        val region = Region().apply { setPath(area, Region(0, 0, 320, 320)) }
+        val result = Path()
+        val measure = PathMeasure(lines, false)
+        val pos = FloatArray(2)
+        do {
+            var d = 0f
+            var drawing = false
+            while (d <= measure.length) {
+                measure.getPosTan(d, pos, null)
+                val inside = region.contains(pos[0].toInt(), pos[1].toInt())
+                if (inside && drawing) result.lineTo(pos[0], pos[1])
+                if (inside && !drawing) result.moveTo(pos[0], pos[1])
+                drawing = inside
+                d += 3f
+            }
+        } while (measure.nextContour())
+        return result
+    }
 
     fun exercise(stage: Int, title: String, path: Path, fill: Boolean = false) =
         addStep(stage, title, path, fill)
@@ -406,6 +470,16 @@ object TemplateArtRenderer {
         val strength = when (stage) { 0 -> 0.3f; 1 -> 0.45f; 2 -> 0.6f; else -> 1f }
         fun tone(color: Int) = mix(Color.WHITE, color, strength)
 
+        if (stage < 0) {
+            listOf(
+                Triple(90f, 90f, 0x55FF7AB6), Triple(245f, 130f, 0x554FB8FF),
+                Triple(150f, 250f, 0x55FFC83D)
+            ).forEach { (x, y, color) ->
+                fill.shader = RadialGradient(x, y, 110f, color, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                c.drawCircle(x, y, 110f, fill)
+            }
+        }
+
         for (part in art.parts) {
             if (part.lineWidth > 0f) {
                 pen.color = tone(part.color)
@@ -418,15 +492,32 @@ object TemplateArtRenderer {
             fill.shader = LinearGradient(
                 from.x, from.y, to.x, to.y,
                 intArrayOf(
-                    tone(mix(part.color, Color.BLACK, 0.3f)),
+                    tone(mix(part.color, 0xFF2B0A5E.toInt(), 0.5f)),
                     tone(part.color),
-                    tone(mix(part.color, Color.WHITE, 0.55f))
+                    tone(mix(part.color, 0xFFFFF4C2.toInt(), 0.65f))
                 ),
                 null, Shader.TileMode.CLAMP
             )
+            if (stage < 0) {
+                fill.shader = null
+                fill.color = 0x40200030
+                c.save()
+                c.translate(3f, 4f)
+                c.drawPath(part.path, fill)
+                c.restore()
+                fill.color = Color.BLACK
+                fill.shader = LinearGradient(
+                    from.x, from.y, to.x, to.y,
+                    intArrayOf(
+                        mix(part.color, 0xFF2B0A5E.toInt(), 0.5f), part.color,
+                        mix(part.color, 0xFFFFF4C2.toInt(), 0.65f)
+                    ),
+                    null, Shader.TileMode.CLAMP
+                )
+            }
             c.drawPath(part.path, fill)
             pen.color = mix(Color.WHITE, mix(part.color, Color.BLACK, 0.35f), strength.coerceAtLeast(0.5f))
-            pen.strokeWidth = 1.2f
+            pen.strokeWidth = 2f
             c.drawPath(part.path, pen)
             if ((stage < 0 || stage == 2) && part.veins != null) {
                 pen.strokeWidth = 0.8f
