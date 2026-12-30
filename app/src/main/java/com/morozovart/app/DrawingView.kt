@@ -66,21 +66,69 @@ class DrawingView(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
     private val dots = Paint(Paint.ANTI_ALIAS_FLAG)
-    // Клетчатая маска участка, который нужно нарисовать
-    private val checker = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
-        setPixel(0, 0, 0xFF5B7CF5.toInt()); setPixel(1, 1, 0xFF5B7CF5.toInt())
-        setPixel(1, 0, 0xFF9DB0FA.toInt()); setPixel(0, 1, 0xFF9DB0FA.toInt())
-    }
+    // Клетчатая маска участка в цвете, которым его нужно нарисовать
     private val mask = Paint().apply {
         isAntiAlias = true
-        alpha = 150
         isFilterBitmap = false
-        strokeWidth = 9f
+        strokeWidth = 8f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        shader = BitmapShader(checker, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
-            setLocalMatrix(Matrix().apply { setScale(5f, 5f) })
+    }
+    private val shaders = HashMap<Int, Shader>()
+    private val overlay = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var missing = emptyList<PointF>()
+
+    private fun checker(color: Int): Shader = shaders.getOrPut(color) {
+        val pale = Color.rgb(
+            (Color.red(color) + 255) / 2, (Color.green(color) + 255) / 2, (Color.blue(color) + 255) / 2
+        )
+        val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
+            setPixel(0, 0, color); setPixel(1, 1, color)
+            setPixel(1, 0, pale); setPixel(0, 1, pale)
         }
+        BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+            setLocalMatrix(Matrix().apply { setScale(4f, 4f) })
+        }
+    }
+
+    /** Границы и объём на уже готовых участках, чтобы детали не сливались. */
+    private fun drawFinished(canvas: Canvas) {
+        val steps = allSteps ?: return
+        val current = activeStep()
+        val finished = steps.filter {
+            it.stage < guideStage ||
+                (it.stage == guideStage && (current == null || it.id < current.id))
+        }
+        finished.filter { it.isFillZone }.flatMap { it.shading }.forEach { s ->
+            overlay.style = Paint.Style.FILL
+            overlay.color = Color.BLACK
+            overlay.shader = LinearGradient(
+                s.from.x, s.from.y, s.to.x, s.to.y,
+                intArrayOf(0x7A2B0A5E, 0x00FFFFFF, 0x80FFF4C2.toInt()), null, Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(s.path, overlay)
+            overlay.shader = null
+            overlay.style = Paint.Style.STROKE
+            overlay.strokeWidth = 1.6f
+            overlay.color = 0xCC241438.toInt()
+            canvas.drawPath(s.path, overlay)
+        }
+    }
+
+    private fun painted(step: GuidedStep): List<Pair<PointF, Float>> {
+        val scale = min(width, height) * 0.88f / 320f
+        val minimum = (if (step.isFillZone) 2.5f else 4f) * scale
+        return stepPoints.map { (point, w) -> point to max(w / 2f, minimum) }
+    }
+
+    private fun updateMissing() {
+        val step = activeStep()
+        missing = if (step == null || stepPoints.isEmpty() || width == 0) emptyList()
+        else evaluator.missing(painted(step), width, height, step)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        updateMissing()
     }
 
     // ---------- Шаги урока ----------
@@ -98,20 +146,16 @@ class DrawingView(context: Context) : View(context) {
         reloadStep()
     }
 
-    private fun radiusFor(step: GuidedStep, w: Float) =
-        if (step.isFillZone) max(20f, w * 1.45f) else max(18f, w * 1.35f)
-
     private fun reloadStep() {
         stepPoints.clear()
-        activeStep()?.let { active ->
-            strokes.filter { it.stage == guideStage && it.step == activeStepIndexInStage }
-                .forEach { s -> s.points.forEach { stepPoints.add(it to radiusFor(active, s.width)) } }
-        }
+        strokes.filter { it.stage == guideStage && it.step == activeStepIndexInStage }
+            .forEach { s -> s.points.forEach { stepPoints.add(it to s.width) } }
+        updateMissing()
         invalidate()
     }
 
     private fun evaluate(step: GuidedStep) = evaluator.evaluateStepAccumulated(
-        stepPoints, width, height, step, activeStepIndexInStage, stageSteps().size
+        painted(step), width, height, step, activeStepIndexInStage, stageSteps().size
     )
 
     /** Не меньше 60% точек штриха должны лежать рядом с выделенным участком. */
@@ -123,7 +167,7 @@ class DrawingView(context: Context) : View(context) {
         val toTemplate = { p: PointF ->
             PointF((p.x - (width - side) / 2f) / scale, (p.y - (height - side) / 2f) / scale)
         }
-        val tolerance = max(radiusFor(step, strokeSize) / scale, 14f)
+        val tolerance = max(strokeSize / 2f / scale, 12f)
 
         val region = Region().apply { setPath(step.path, Region(0, 0, 320, 320)) }
         val contour = mutableListOf<PointF>()
@@ -194,6 +238,7 @@ class DrawingView(context: Context) : View(context) {
         strokes.clear()
         undone.clear()
         stepPoints.clear()
+        missing = emptyList()
         cancelStroke()
         invalidate()
     }
@@ -211,20 +256,36 @@ class DrawingView(context: Context) : View(context) {
         canvas.save()
         canvas.concat(viewport)
 
-        if (showTemplate) {
-            val side = min(width, height) * 0.88f
-            canvas.save()
-            canvas.translate((width - side) / 2f, (height - side) / 2f)
-            canvas.scale(side / 320f, side / 320f)
-            activeStep()?.let {
-                mask.style = if (it.isFillZone) Paint.Style.FILL else Paint.Style.STROKE
-                canvas.drawPath(it.path, mask)
-            }
-            canvas.restore()
-        }
-
         strokes.forEach { drawStroke(canvas, it.path, it.color, it.width, it.style, it.points) }
         path?.let { drawStroke(canvas, it, color, strokeSize, style, points) }
+
+        val side = min(width, height) * 0.88f
+        canvas.save()
+        canvas.translate((width - side) / 2f, (height - side) / 2f)
+        canvas.scale(side / 320f, side / 320f)
+        drawFinished(canvas)
+        val step = activeStep()
+        if (showTemplate && step != null) {
+            val tint = if (step.color != 0) step.color else 0xFF5B7CF5.toInt()
+            mask.shader = checker(tint)
+            mask.alpha = 105
+            mask.style = if (step.isFillZone) Paint.Style.FILL else Paint.Style.STROKE
+            canvas.drawPath(step.path, mask)
+            overlay.shader = null
+            overlay.style = Paint.Style.STROKE
+            overlay.strokeWidth = 1.2f
+            overlay.color = 0xFF241438.toInt()
+            canvas.drawPath(step.path, overlay)
+            // точки там, где ещё нужно дорисовать
+            overlay.style = Paint.Style.FILL
+            missing.forEach {
+                overlay.color = Color.WHITE
+                canvas.drawCircle(it.x, it.y, 2.2f, overlay)
+                overlay.color = 0xFF241438.toInt()
+                canvas.drawCircle(it.x, it.y, 1.2f, overlay)
+            }
+        }
+        canvas.restore()
         canvas.restore()
     }
 
@@ -266,7 +327,7 @@ class DrawingView(context: Context) : View(context) {
                 dots.color = c
                 dots.alpha = 170
                 val random = Random(c)
-                for (pt in pts) repeat(5) {
+                for (pt in pts.filterIndexed { i, _ -> i % 3 == 0 }) repeat(5) {
                     val a = random.nextFloat() * 2f * PI.toFloat()
                     val d = random.nextFloat() * w * 1.8f
                     canvas.drawCircle(pt.x + cos(a) * d, pt.y + sin(a) * d, max(0.8f, w * 0.16f), dots)
@@ -324,6 +385,13 @@ class DrawingView(context: Context) : View(context) {
     private fun addPoint(x: Float, y: Float) {
         val p = toCanvas(x, y)
         path?.lineTo(p.x, p.y)
+        points.lastOrNull()?.let { last ->
+            val parts = (hypot(p.x - last.x, p.y - last.y) / 4f).toInt()
+            for (i in 1 until parts) {
+                val t = i.toFloat() / parts
+                points.add(PointF(last.x + (p.x - last.x) * t, last.y + (p.y - last.y) * t))
+            }
+        }
         points.add(p)
     }
 
@@ -387,7 +455,7 @@ class DrawingView(context: Context) : View(context) {
             if (isOnTarget(active)) {
                 stage = guideStage
                 step = activeStepIndexInStage
-                points.forEach { stepPoints.add(it to radiusFor(active, strokeSize)) }
+                points.forEach { stepPoints.add(it to strokeSize) }
                 verdict = evaluate(active)
             } else {
                 verdict = evaluate(active).copy(accepted = false, message = "Мимо: ведите по выделенному участку")
@@ -397,6 +465,7 @@ class DrawingView(context: Context) : View(context) {
         undone.clear()
         strokes.add(DrawingStrokeSnapshot(Path(drawn), color, strokeSize, style, points.toList(), stage, step))
         cancelStroke()
+        updateMissing()
 
         verdict?.let {
             if (it.accepted) activeStepIndexInStage += 1
@@ -411,7 +480,8 @@ class DrawingView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 pointerId = event.getPointerId(0)
-                color = brushColor
+                val given = activeStep()?.color ?: 0
+                color = if (given != 0) given else brushColor
                 style = brushStyle
                 strokeSize = widthFor(event, 0)
                 val p = toCanvas(event.x, event.y)
