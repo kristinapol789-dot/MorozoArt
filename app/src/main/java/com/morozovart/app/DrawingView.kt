@@ -29,6 +29,7 @@ class DrawingView(context: Context) : View(context) {
     private var currentStyle = BrushStyle.LINER
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private val progressEvaluator = StrokeProgressEvaluator()
+    private var remainingTargetPoints: List<PointF> = emptyList()
 
     private var scaleFactor = 1f
     private var translateX = 0f
@@ -37,14 +38,14 @@ class DrawingView(context: Context) : View(context) {
     private var lastFocusY = 0f
     private var lastSpan = 0f
 
-    var brushWidth: Float = 5f
+    var brushWidth: Float = 6f
     var brushColor: Int = 0xFF263238.toInt()
     var brushStyle: BrushStyle = BrushStyle.LINER
     var onProgressChanged: ((Int) -> Unit)? = null
 
     var template: Int = 0
         set(value) {
-            if (field != value) { field = value; progressEvaluator.invalidateCache(); invalidate() }
+            if (field != value) { field = value; progressEvaluator.invalidateCache(); recalculateProgress(); invalidate() }
         }
     var guideStage: Int = 0
         set(value) {
@@ -57,21 +58,23 @@ class DrawingView(context: Context) : View(context) {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val hintDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     fun recalculateProgress() {
         val segments = mutableListOf<Pair<PointF, Float>>()
         for (s in strokes) {
             if (s.style != BrushStyle.ERASER) {
-                val r = max(14f, s.width * 1.1f)
+                val r = max(20f, s.width * 1.45f)
                 for (pt in s.points) segments.add(pt to r)
             }
         }
         if (currentStyle != BrushStyle.ERASER) {
-            val r = max(14f, currentWidth * 1.1f)
+            val r = max(20f, currentWidth * 1.45f)
             for (pt in currentPoints) segments.add(pt to r)
         }
-        val pct = progressEvaluator.calculatePercent(width, height, template, guideStage, segments)
-        onProgressChanged?.invoke(pct)
+        val eval = progressEvaluator.evaluate(width, height, template, guideStage, segments)
+        remainingTargetPoints = eval.remainingCanvasPoints
+        onProgressChanged?.invoke(eval.percent)
     }
 
     fun exportStrokes(): List<DrawingStrokeSnapshot> {
@@ -107,6 +110,17 @@ class DrawingView(context: Context) : View(context) {
             canvas.scale(side / 320f, side / 320f)
             TemplateArtRenderer.draw(canvas, template, guideStage)
             canvas.restoreToCount(save)
+
+            // Показываем аккуратные точки-подсказки в местах, которые осталось обвести / закрасить
+            hintDotPaint.color = when (guideStage) {
+                0 -> 0x66E45757.toInt() // мягкие коралловые точки по контуру
+                1 -> 0x55477BD1.toInt() // мягкие голубые точки внутри для заливки
+                else -> 0x778967B2.toInt() // мягкие фиолетовые точки по прожилкам
+            }
+            for (i in remainingTargetPoints.indices step 2) {
+                val pt = remainingTargetPoints[i]
+                canvas.drawCircle(pt.x, pt.y, 3.2f, hintDotPaint)
+            }
         }
 
         strokes.forEach { s -> drawStyledStroke(canvas, s.path, s.color, s.width, s.style, s.points) }
