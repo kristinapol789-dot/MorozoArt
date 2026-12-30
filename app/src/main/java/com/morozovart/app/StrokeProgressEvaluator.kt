@@ -48,7 +48,7 @@ class StrokeProgressEvaluator {
             accumulatedPointsView.any { (point, radius) -> hypot(point.x - x, point.y - y) <= radius }
         }
 
-        val needed = if (step.isFillZone) 0.82f else 0.85f
+        val needed = if (step.isFillZone) 0.96f else 0.93f
         val percent = if (targets.isEmpty()) 100
         else (hits.toFloat() / targets.size / needed * 100f).toInt().coerceIn(0, 100)
 
@@ -65,6 +65,20 @@ class StrokeProgressEvaluator {
             false, percent, message,
             stagePercent(completedStepsInStage + percent / 100f).coerceAtMost(99)
         )
+    }
+
+    /** Места (в координатах шаблона), которые ещё не закрашены. */
+    fun missing(
+        painted: List<Pair<PointF, Float>>, viewWidth: Int, viewHeight: Int, step: GuidedStep
+    ): List<PointF> {
+        val side = min(viewWidth, viewHeight) * 0.88f
+        val scale = side / 320f
+        val left = (viewWidth - side) / 2f
+        val top = (viewHeight - side) / 2f
+        val targets = if (step.isFillZone) fillPoints(step.path) else contourPoints(step.path)
+        return targets.filter { t ->
+            painted.none { (p, r) -> hypot(p.x - (left + t.x * scale), p.y - (top + t.y * scale)) <= r }
+        }
     }
 
     /** Точки вдоль всех линий контура. */
